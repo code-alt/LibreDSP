@@ -1,0 +1,22 @@
+LibreDSP for macOS (VST3, Apple silicon and Intel, macOS 10.15 or later)
+
+1. Close your DAW.
+2. In Finder, choose Go > Go to Folder, and enter:
+
+     /Library/Audio/Plug-Ins/VST3
+
+   Copy the LibreDSP folder into it.
+3. The plugins aren't signed with a paid Apple developer account, so macOS
+   blocks them until you allow them. Open Terminal, paste this line, press
+   Return and type your password:
+
+     sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/LibreDSP
+
+4. Open your DAW. If the plugins don't show up, rescan.
+
+Logic Pro and GarageBand can't load VST3 plugins.
+
+To uninstall, delete the LibreDSP folder from there.
+
+LibreDSP is free software under the GNU AGPLv3. See LICENSE.txt.
+Source code: https://github.com/code-alt/LibreDSP

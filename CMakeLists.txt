@@ -7,6 +7,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Build the C++ runtime in, so the plugins load on Windows machines that never installed it.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # Uses a JUCE folder you already have, otherwise downloads the same version.
 set(LIBREDSP_JUCE_DIR "" CACHE PATH "Path to a JUCE checkout")
 if(NOT LIBREDSP_JUCE_DIR AND EXISTS "C:/JUCE/CMakeLists.txt")

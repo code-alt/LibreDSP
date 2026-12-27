@@ -1,0 +1,14 @@
+LibreDSP for Windows (64-bit VST3)
+
+1. Close your DAW.
+2. Copy the LibreDSP folder into:
+
+     C:\Program Files\Common Files\VST3
+
+   Windows will ask for permission.
+3. Open your DAW. If the plugins don't show up, rescan.
+
+To uninstall, delete the LibreDSP folder from there.
+
+LibreDSP is free software under the GNU AGPLv3. See LICENSE.txt.
+Source code: https://github.com/code-alt/LibreDSP

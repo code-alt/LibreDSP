@@ -1,6 +1,8 @@
 # LibreDSP
 
-Six VST3 effects. Each one opens on a setting you could use on any track, and gets strange when you push it.
+Six VST3 effects for Windows and macOS. Each one opens on a setting you could use on any track, and gets strange when you push it.
+
+**[Download the latest release](https://github.com/code-alt/LibreDSP/releases/latest)**, unzip it and follow `INSTALL.txt`.
 
 | Plugin | What it is | Pushed further |
 | --- | --- | --- |
@@ -27,6 +29,17 @@ You need Visual Studio with the C++ workload. JUCE 9.0.3 is used from `C:\JUCE` 
 ```
 
 Plugins end up in `build\release\<Name>_artefacts\Release\VST3`.
+
+On macOS you need Xcode and CMake:
+
+```sh
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --parallel
+```
+
+## Publishing a release
+
+GitHub builds and checks every push on both systems. To publish, change the version in `CMakeLists.txt`, rewrite `package/release-notes.md`, and push a matching tag such as `v0.2.0`. The zips are posted only if every check passes.
 
 ## Lab
 
@@ -55,7 +68,7 @@ Copyright (C) 2026 code-alt. LibreDSP is free software under the GNU Affero Gene
 
 Music made with the plugins is yours, with no strings attached.
 
-If you share built plugins, include `LICENSE` and the notices below, and link to the source.
+If you share built plugins, include the license and notices, and link to the source. `package/package.sh` puts them all in the zip.
 
 - [JUCE](https://juce.com) is used under AGPLv3. The VST3 SDK inside it is under the MIT license.
 - PFFFT is under the FFTPACK license, in `third_party/pffft/pffft.c`.
