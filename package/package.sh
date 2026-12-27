@@ -45,6 +45,8 @@ cp "$juce/juce_audio_formats/codecs/opus/libopusenc/COPYING" "$to/libopusenc.txt
 
 zip=$PWD/$build/package/LibreDSP-$version-$platform.zip
 if [ "$platform" = macOS ]; then
+  # JUCE adds moduleinfo.json after it signs, which breaks the seal, so sign again now that nothing else changes.
+  for plugin in "$stage"/LibreDSP/*.vst3; do codesign --force --sign - "$plugin"; done
   ditto -c -k --norsrc "$stage" "$zip"   # keeps the bundles and their signatures intact
 else
   (cd "$stage" && 7z a -tzip -mx=9 -bso0 "$zip" .)

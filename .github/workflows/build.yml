@@ -48,8 +48,11 @@ jobs:
       - name: Check the zip
         shell: bash
         run: |
-          mkdir build/unzipped
-          unzip -q build/release/package/*.zip -d build/unzipped
+          if [ "$RUNNER_OS" = macOS ]; then
+            unzip -q build/release/package/*.zip -d build/unzipped
+          else
+            7z x -bso0 -obuild/unzipped build/release/package/*.zip
+          fi
           for plugin in build/unzipped/LibreDSP/*.vst3; do
             build/release/lab_artefacts/Release/lab host "$plugin"
             if [ "$RUNNER_OS" = macOS ]; then
