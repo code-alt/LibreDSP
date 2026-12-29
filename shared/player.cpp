@@ -23,7 +23,8 @@ std::vector<Param> playerParams()
     styles.addArray (styleNames());
     return { offPanel (noDice (choice ("style", "Style", styles, 0, "Listen guesses from the tempo and the sound. Pick one if it guesses wrong."))),
              offPanel (knob ("take", "Take", 1, 64, 1, Unit::whole, "Another go at the same part. The same number always plays the same thing.")),
-             offPanel (sticky (toggle ("jam", "Jam", false, "Plays along while the project is stopped. Your first note is beat one, at the project's tempo."))) };
+             offPanel (sticky (toggle ("jam", "Jam", false, "Plays along while the project is stopped. Your first note is beat one, at the project's tempo."))),
+             offPanel (sticky (toggle ("auto", "Auto", true, "Plays by itself. Switch it off once you've dragged its part into the project, so it only plays the notes it is sent."))) };
 }
 
 static void meterOf (double barLength, int beatUnit, int& slots, int& beat)
@@ -109,6 +110,13 @@ void Player::follow (int n)
     int slots, beat;
     meterOf (transport.barLength, transport.beatUnit, slots, beat);
 
+    if (peak > 1.0e-4f && ! heardAny.exchange (true) && alone.load())
+    {
+        // There is a song after all. Stop making things up and listen.
+        stopPlaying (0);
+        for (auto* s : { &playing, &soon }) s->next = s->hits.size();
+    }
+
     const bool jamOn = val (shared + 2) > 0.5f;
     bool jams = jamming.load (std::memory_order_relaxed);
     if (jams && (transport.playing || ! jamOn)) jams = false;
@@ -135,7 +143,7 @@ void Player::follow (int n)
     wasRunning = running;
     wasJam = jams;
     jamming.store (jams, std::memory_order_relaxed);
-    if (! running) { where.store (-1); resting.store (true); return; }
+    if (! running) { where.store (-1); resting.store (true); alone.store (false); return; }
 
     auto& memory = jams ? *jam : *known;
     const double length = transport.barLength;
@@ -174,7 +182,7 @@ void Player::follow (int n)
         BarHeard bar;
         bool learned = false;
         while (ears.take (index, bar))
-            if (song.slots == slots) { song.put (index, bar); learned = true; }
+            if (song.slots == slots) { learnBar (song, index, bar); learned = true; }
         if (learned) memory.shape.work (song, transport.bpm);
         unlock();
     }
@@ -200,17 +208,47 @@ void Player::follow (int n)
         unlock();
     }
 
-    const bool hushed = (double) quiet * inc > 0.75;
+    // Silence means stop, unless it knows this part of the song by heart and simply isn't being fed.
+    const bool hushed = (double) quiet * inc > 0.75 && ! playing.moment.known && ! playing.moment.alone, plays = automatic();
     for (auto* s : { &playing, &soon })
     {
         if (s->bar < bar) continue;
         const double from = (at - s->bar) * slots, step = inc * slots, to = from + n * step;
         for (; s->next < s->hits.size() && s->hits[s->next].at < to; ++s->next)
-            if (const auto& h = s->hits[s->next]; ! hushed && h.velocity > 0)
+            if (const auto& h = s->hits[s->next]; ! hushed && plays && h.velocity > 0)
                 play (h, std::clamp ((int) ((h.at - from) / step), 0, n - 1), s->moment, 1.0 / step);
     }
     where.store (at, std::memory_order_relaxed);
     resting.store (hushed || playing.moment.rest, std::memory_order_relaxed);
+}
+
+void Player::learnBar (Song& song, int index, const BarHeard& bar) const
+{
+    // A bar of silence usually means nothing is connected. It mustn't wipe out music it knew.
+    if (bar.level < -65 && (! heardAny.load() || (song.has (index) && song.bars[(size_t) index].level >= -65))) return;
+    song.put (index, bar);
+}
+
+// Something to play when there is no song: eight-bar parts that rise and fall.
+Moment Player::aloneAt (int bar, const Song& song) const
+{
+    struct Part { int letter; float energy; };
+    static constexpr Part parts[8] { { 0, .50f }, { 0, .58f }, { 1, .86f }, { 0, .55f }, { 1, .88f }, { 2, .30f }, { 1, .92f }, { 1, .95f } };
+    const int part = ((bar >> 3) % 8 + 8) % 8;
+    const double bpm = bpmNow.load();
+    Moment m;
+    m.bar = bar;
+    m.slots = song.slots;
+    m.beat = song.beat;
+    m.alone = true;
+    m.energy = parts[part].energy;
+    m.nextEnergy = parts[(part + 1) % 8].energy;
+    m.letter = parts[part].letter;
+    m.inSection = bar & 7;
+    m.toEnd = 8 - m.inSection;
+    m.newSection = m.inSection == 0 && bar > 0;
+    m.style = bpm < 80 ? rnb : bpm > 155 ? breaks : bpm > 136 ? trap : pop;
+    return m;
 }
 
 void Player::planBar (int bar, double from, Memory& memory)
@@ -229,12 +267,15 @@ void Player::planBar (int bar, double from, Memory& memory)
         BarHeard ending;
         if (! song.has (bar) && ears.peek (bar - 1, ending))
         {
-            song.put (bar - 1, ending);
+            learnBar (song, bar - 1, ending);
             memory.shape.work (song, transport.bpm);
         }
-        slot.moment = momentAt (song, memory.shape, bar);
+        const bool lead = ! heardAny.load() && song.end() == 0;
+        alone.store (lead, std::memory_order_relaxed);
+        slot.moment = lead ? aloneAt (bar, song) : momentAt (song, memory.shape, bar);
         // Styles change at a section, not in the middle of a thought.
-        if (heldStyle < 0 || slot.moment.newSection || bar % 8 == 0) heldStyle = memory.shape.style;
+        if (lead) heldStyle = slot.moment.style;
+        else if (heldStyle < 0 || slot.moment.newSection || bar % 8 == 0) heldStyle = memory.shape.style;
         slot.moment.style = style (heldStyle);
         styleNow.store (slot.moment.style, std::memory_order_relaxed);
         if (! slot.moment.rest) plan (slot.moment, slot.hits);
@@ -261,6 +302,7 @@ void Player::forgetSong()
     lock();
     for (auto* m : { known.get(), jam.get() }) { m->song.clear(); m->shape.work (m->song, bpmNow.load()); }
     unlock();
+    heardAny = false;
 }
 
 void Player::learn (const juce::File& file)
@@ -274,8 +316,17 @@ std::vector<Hit> Player::hitsFor (int bar, Moment& m)
     std::vector<Hit> hits;
     lock();
     const auto& memory = jamming.load() ? *jam : *known;
-    m = momentAt (memory.song, memory.shape, bar);
-    m.style = style (memory.shape.style);
+    if (memory.song.end() == 0)
+    {
+        m = aloneAt (bar, memory.song);
+        m.style = style (m.style);
+        m.rest = ! canLead();
+    }
+    else
+    {
+        m = momentAt (memory.song, memory.shape, bar);
+        m.style = style (memory.shape.style);
+    }
     unlock();
     if (! m.rest) plan (m, hits);
     std::sort (hits.begin(), hits.end(), [] (auto& a, auto& b) { return a.at < b.at; });
@@ -419,17 +470,18 @@ void Handle::mouseDrag (const juce::MouseEvent& e)
 
 //==============================================================================
 PlayerCanvas::PlayerCanvas (Player& p, const juce::String& soundParam, const juce::StringArray& extraParams)
-    : Canvas (p), player (p), style (p, "style"), sound (p, soundParam), take (p, "take"), jam (p, "jam", "Jam"),
+    : Canvas (p), player (p), style (p, "style"), sound (p, soundParam), take (p, "take"), jam (p, "jam", "Jam"), automatic (p, "auto", "Auto"),
       dragSection (p.info.theme, "Drag section", "Drag this section into your project as MIDI. While stopped, click a bar to choose the section.", [this]
       {
           const int bar = picked >= 0 ? picked : std::max (0, (int) std::floor (player.where.load()));
+          if (view.song.end() == 0) return player.canLead() ? player.writeMidi (bar & ~7, (bar & ~7) + 8) : juce::File();
           if (! view.song.has (bar)) return juce::File();
           const auto& s = view.shape.sections[(size_t) view.shape.section[(size_t) bar]];
           return player.writeMidi (s.start, s.end);
       }),
       dragSong (p.info.theme, "Drag whole song", "Drag the part for every bar it knows into your project as MIDI. It starts at bar one.", [this]
       {
-          return view.song.end() > 0 ? player.writeMidi (0, view.song.end()) : juce::File();
+          return view.song.end() > 0 ? player.writeMidi (0, view.song.end()) : player.canLead() ? player.writeMidi (0, 64) : juce::File();
       })
 {
     for (auto& id : extraParams)
@@ -440,7 +492,7 @@ PlayerCanvas::PlayerCanvas (Player& p, const juce::String& soundParam, const juc
     forget.setButtonText ("Forget");
     forget.getProperties().set ("hint", "Forgets the song, for when you've rewritten it. Playing over a bar also replaces what it knew about that bar.");
     forget.onClick = [this] { picked = -1; player.forgetSong(); };
-    for (auto* c : std::initializer_list<juce::Component*> { &style, &sound, &take, &jam, &dragSection, &dragSong, &forget }) addAndMakeVisible (*c);
+    for (auto* c : std::initializer_list<juce::Component*> { &style, &sound, &take, &jam, &automatic, &dragSection, &dragSong, &forget }) addAndMakeVisible (*c);
     getProperties().set ("hint", "The song so far. It learns as you play, or drop in a bounce that starts on bar one.");
 }
 
@@ -450,7 +502,8 @@ void PlayerCanvas::resized()
     style.setBounds (top.removeFromLeft (138)); top.removeFromLeft (8);
     sound.setBounds (top.removeFromLeft (150)); top.removeFromLeft (8);
     take.setBounds (top.removeFromLeft (110));  top.removeFromLeft (8);
-    jam.setBounds (top.removeFromLeft (56));
+    jam.setBounds (top.removeFromLeft (52));    top.removeFromLeft (8);
+    automatic.setBounds (top.removeFromLeft (56));
     auto bottom = getLocalBounds().reduced (22, 0).removeFromBottom (32).removeFromTop (24);
     dragSection.setBounds (bottom.removeFromLeft (118)); bottom.removeFromLeft (8);
     dragSong.setBounds (bottom.removeFromLeft (138));
@@ -497,10 +550,11 @@ void PlayerCanvas::paint (juce::Graphics& g)
         about << noteName (view.shape.key.root) << (view.shape.key.minor ? " minor" : " major") << ",  " << styleNames()[player.style (playing ? player.styleNow.load() : view.shape.style)];
         if (playing) about << (player.resting.load() ? ",  resting" : player.jamming.load() ? ",  jamming" : "");
     }
-    else if (playing) about = "Listening for a bar";
+    else if (playing) about = player.alone.load() ? (player.canLead() ? "No song yet, so making it up" : "Nothing to follow yet") : "Listening for a bar";
+    if (! player.automatic()) about = "Playing only the notes it is sent";
     g.setColour (t.ink);
     g.setFont (sans (15.0f));
-    g.drawText (about, getLocalBounds().reduced (22, 0).withTrimmedTop (12).removeFromTop (26).withTrimmedLeft (490), juce::Justification::centredRight);
+    g.drawText (about, getLocalBounds().reduced (22, 0).withTrimmedTop (12).removeFromTop (26).withTrimmedLeft (546), juce::Justification::centredRight);
 
     auto part = getLocalBounds().reduced (22, 0).withTrimmedTop (50).withTrimmedBottom (112).toFloat();
     Moment m;
@@ -514,6 +568,8 @@ void PlayerCanvas::paint (juce::Graphics& g)
     }
     else if (view.song.end() > 0)
         hits = player.hitsFor (picked >= 0 ? picked : view.song.first(), m);
+    else
+        hits = player.hitsFor (0, m);
     paintPart (g, part, hits, m, playing ? (where - std::floor (where)) * m.slots : -1);
     paintSong (g, songArea().toFloat());
 }
@@ -529,7 +585,7 @@ void PlayerCanvas::paintSong (juce::Graphics& g, juce::Rectangle<float> area)
     if (end == 0 || dropping)
     {
         g.setColour (t.ink.withAlpha (0.8f));
-        g.drawText (dropping ? "Let go to hear the whole song" : "Press play and it learns the song as it goes, or drop a bounce of the whole song here", area, juce::Justification::centred);
+        g.drawText (dropping ? "Let go to hear the whole song" : "Set the sidechain to your song and press play, or drop a bounce of the whole song here", area, juce::Justification::centred);
         return;
     }
     const float each = area.getWidth() / (float) std::max (16, end);

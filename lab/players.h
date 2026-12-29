@@ -292,3 +292,296 @@ void testVoices()
         say (moved < 4, "Swoon: the top note moves " + juce::String (moved, 1) + " semitones between chords on average");
     }
 }
+
+// Prowl, Racket and Swoon as instruments: with no audio at all, from the keys, and in tune.
+void testInstruments()
+{
+    std::cout << "Instruments" << std::endl;
+    constexpr int barLength = 96000;
+    auto on = [] (int at, int note, float v = 0.8f, int channel = 1) { return Note { at, juce::MidiMessage::noteOn (channel, note, v) }; };
+    auto off = [] (int at, int note, int channel = 1) { return Note { at, juce::MidiMessage::noteOff (channel, note) }; };
+    auto play = [] (Plugin& p, Head& head, int length, const std::vector<Note>& keys, std::vector<Note>& sent, int block = 256) { auto a = silence (length); run (p, head, a, block, nullptr, nullptr, &keys, &sent); return a; };
+
+    {
+        auto p = makeOne ("Racket");
+        Head head;
+        start (*p, head, 48000, 256);
+        std::vector<Note> sent;
+        const auto a = play (*p, head, barLength * 16, {}, sent);
+        const auto hits = starts (sent);
+        say (! hits.empty() && hits[0].at < 2000 && hits.size() > 100 && rmsOf (a) > 0.02f, "Racket: with nothing to hear it plays a beat of its own, " + juce::String ((int) hits.size()) + " hits in 16 bars");
+
+        // Then a song turns up.
+        const auto song = labsong::makeSong (48000, 120);
+        Audio more (2, barLength * 6);
+        for (int c = 0; c < 2; ++c) more.copyFrom (c, 0, song, c, 12 * barLength, more.getNumSamples());
+        std::vector<Note> after;
+        run (*p, head, more, 256, nullptr, nullptr, nullptr, &after);
+        const auto joined = starts (after);
+        say (! joined.empty() && joined.back().at > barLength * 5 && std::none_of (joined.begin(), joined.end(), [] (auto& n) { return n.at > 3000 && n.at < barLength - 5000; }), "Racket: when a song turns up it stops to listen for a bar, then joins in");
+    }
+    for (juce::String name : { "Racket", "Prowl" })
+    {
+        // A dropped bounce and nothing connected.
+        const auto song = labsong::makeSong (48000, 120);
+        const auto bounce = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("LibreDSP lab bounce.wav");
+        save (song, 48000, bounce);
+        auto p = makeOne (name);
+        auto* player = dynamic_cast<Player*> (p.get());
+        Head head;
+        head.playing = false;
+        start (*p, head, 48000, 256);
+        std::vector<Note> sent, again;
+        play (*p, head, 512, {}, sent);
+        player->learn (bounce);
+        p->settle();
+        bounce.deleteFile();
+        head.playing = true;
+        head.ppq = 0;
+        play (*p, head, barLength * labsong::songBars(), {}, sent);
+        head.ppq = 0;
+        play (*p, head, barLength * labsong::songBars(), {}, again);
+        const auto first = starts (sent), second = starts (again);
+        Player::View view;
+        uint32_t version = 0;
+        player->refresh (view, version);
+        say (first.size() > 60 && std::abs ((int) first.size() - (int) second.size()) < 4 && view.shape.sections.size() == 6, name + ": plays a dropped bounce with nothing connected, and silence doesn't make it forget (" + juce::String ((int) first.size()) + " notes, then " + juce::String ((int) second.size()) + ")");
+    }
+    {
+        auto p = makeOne ("Prowl");
+        Head head;
+        p->setParam ("loose", 0);
+        start (*p, head, 48000, 256);
+        std::vector<Note> sent;
+        play (*p, head, barLength * 2, {}, sent);
+        say (starts (sent).empty(), "Prowl: with no song, no chords and no key it waits");
+        // Em C G D, one bar each, as short stabs.
+        static constexpr int roots[4] { 4, 0, 7, 2 }, third[4] { 3, 4, 4, 4 };
+        std::vector<Note> keys;
+        for (int b = 0; b < 8; ++b) for (int k : { 0, third[b % 4], 7 }) { keys.push_back (on (b * barLength, 48 + roots[b % 4] + k)); keys.push_back (off (b * barLength + (b < 4 ? 90000 : 12000), 48 + roots[b % 4] + k)); }
+        std::stable_sort (keys.begin(), keys.end(), [] (auto& x, auto& y) { return x.at < y.at; });
+        sent.clear();
+        const auto a = play (*p, head, barLength * 8, keys, sent);
+        int right = 0;
+        for (int b = 0; b < 8; ++b) for (auto& n : starts (sent)) if (n.at >= b * barLength - 10 && n.at < b * barLength + 3000) { const bool good = n.message.getNoteNumber() % 12 == roots[b % 4]; right += good ? 1 : 0; if (! good) std::cout << "    bar " << b << " got " << n.message.getNoteNumber() << " at " << n.at - b * barLength << std::endl; break; }
+        say (right == 8 && rmsOf (a) > 0.02f, "Prowl: follows chords sent as notes with no audio at all, " + juce::String (right) + " of 8 roots right");
+        head.playing = false;
+        play (*p, head, 48000, {}, sent);
+        say (balanced (sent), "Prowl: every note it started has ended");
+    }
+    {
+        // Auto off, or stopped: just an instrument.
+        for (bool running : { false, true })
+        {
+            auto p = makeOne ("Prowl");
+            Head head;
+            head.playing = running;
+            set (*p, { { "auto", running ? 0.0f : 1.0f }, { "glide", 0 } });
+            start (*p, head, 48000, 256);
+            std::vector<Note> sent;
+            const std::vector<Note> keys { on (1000, 33), off (25000, 33), on (26000, 40), on (40000, 45), off (50000, 45), off (60000, 40) };
+            const auto a = play (*p, head, 96000, keys, sent);
+            const auto got = starts (sent);
+            say (got.size() == 4 && got[0].message.getNoteNumber() == 33 && std::abs (got[0].at - 1000) < 2 && got[2].message.getNoteNumber() == 45 && got[3].message.getNoteNumber() == 40 && balanced (sent) && rmsOf (a, 2000, 20000) > 0.02f && rmsOf (a, 84000, 12000) < 0.002f,
+                 juce::String ("Prowl: plays like any bass ") + (running ? "with Auto off" : "while the project is stopped"));
+        }
+        auto p = makeOne ("Racket");
+        Head head;
+        p->setParam ("auto", 0);
+        start (*p, head, 48000, 256);
+        std::vector<Note> sent;
+        const std::vector<Note> keys { on (1000, 36), off (2000, 36), on (25000, 40), off (26000, 40), on (49000, 46), on (55000, 42), off (56000, 42), off (57000, 46) };
+        const auto a = play (*p, head, 96000, keys, sent);
+        const auto got = starts (sent);
+        say (got.size() == 4 && balanced (sent) && got[1].message.getNoteNumber() == 38 && rmsOf (a, 1000, 4000) > 0.03f && rmsOf (a, 25000, 4000) > 0.03f && rmsOf (a, 60000, 3000) < 0.3f * rmsOf (a, 50000, 3000), "Racket: with Auto off it only plays what it is sent, and a closed hat stops an open one");
+    }
+
+    // Every built-in sound, at several notes and both ends of the velocity range.
+    for (juce::String name : { "Prowl", "Swoon" })
+    {
+        const auto sounds = dynamic_cast<juce::AudioParameterChoice*> (makeOne (name)->param ("sound"))->choices;
+        for (int k = 0; k < sounds.size() - 1; ++k)
+        {
+            float worst = 0, quietest = 0, loudest = -100, gap = 100, latest = 0;
+            int worstNote = 0;
+            for (int note : name == "Prowl" ? std::vector<int> { 28, 31, 35, 38, 43, 50 } : std::vector<int> { 48, 53, 60, 65, 72, 77 })
+            {
+                float level[2];
+                for (int hard : { 0, 1 })
+                {
+                    auto p = makeOne (name);
+                    Head head;
+                    head.playing = false;
+                    set (*p, { { "sound", (float) k }, { "auto", 0 }, { "glide", 0 }, { "bite", .5f }, { "wobble", 0 }, { "space", 0 }, { "soft", 0 }, { "strum", 0 }, { "bass", 0 } });
+                    start (*p, head, 48000, 128);
+                    std::vector<Note> sent;
+                    Audio a;
+                    if (name == "Prowl") a = play (*p, head, 72000, { on (0, note, hard ? 1.0f : 0.25f) }, sent);
+                    else
+                    {
+                        a = play (*p, head, 72000, { on (0, note, hard ? 1.0f : 0.25f) }, sent);
+                    }
+                    level[hard] = toDb (rmsOf (a, 1000, 24000));
+                    if (name == "Swoon" && hard == 1 && juce::SystemStats::getEnvironmentVariable ("LAB_DUMP", {}).isNotEmpty())
+                    {
+                        juce::String played;
+                        for (auto& n : starts (sent)) played << "-" << n.message.getNoteNumber();
+                        save (a, 48000, juce::File::getCurrentWorkingDirectory().getChildFile ("build/dump/" + juce::String (k) + played + ".wav"));
+                    }
+                    int begins = 0;
+                    const float top = peakOf (a) * 0.15f;
+                    while (begins < a.getNumSamples() && std::fabs (a.getSample (0, begins)) < top) ++begins;
+                    if (hard == 1 && ! (name == "Swoon" && (k == 6 || k == 8))) latest = std::max (latest, (float) begins / 48.0f);
+                    if (name == "Prowl")
+                    {
+                        const auto [pitch, cleanness] = labsong::pitchAt (a, 48000, 0.35, (float) (k == 7 ? note - 12 : note));   // the analog one has an octave below in it
+                        if (const float o = 100 * std::fabs (pitch - (float) (k == 7 ? note - 12 : note)); o > worst) { worst = o; worstNote = note; }
+                    }
+                    else
+                    {
+                        juce::AudioBuffer<float> settled (2, a.getNumSamples() - 3840);   // a bow or a hammer has no pitch yet
+                        for (int c = 0; c < 2; ++c) settled.copyFrom (c, 0, a, c, 3840, settled.getNumSamples());
+                        for (auto& n : starts (sent))
+                        {
+                            // Where the energy near each note of the chord really is.
+                            const double hz = 440.0 * std::exp2 ((n.message.getNoteNumber() - 69) / 12.0);
+                            float best = -200, bestAt = 0;
+                            for (int h = 1; h <= 3; ++h)
+                            {
+                                bool alone = true;
+                                for (auto& o : starts (sent))
+                                    for (int j = 1; j <= 8; ++j)
+                                        alone &= o.message.getNoteNumber() == n.message.getNoteNumber() || std::fabs (12 * std::log2 (h * hz / (j * 440.0 * std::exp2 ((o.message.getNoteNumber() - 69) / 12.0)))) > 1.2;
+                                if (! alone) continue;
+                                float most = -200, mostAt = 0;
+                                for (int c = -45; c <= 45; c += 3)
+                                    if (const float v = levelAt (settled, h * hz * std::exp2 (c / 1200.0)); v > most) { most = v; mostAt = (float) c; }
+                                if (most > best + 3) { best = most; bestAt = mostAt; }
+                            }
+                            if (std::fabs (bestAt) > worst) { worst = std::fabs (bestAt); worstNote = n.message.getNoteNumber(); }
+                            if (hard == 0) break;
+                        }
+                    }
+                }
+                quietest = std::min (quietest, level[1]);
+                loudest = std::max (loudest, level[1]);
+                gap = std::min (gap, level[1] - level[0]);
+            }
+            const bool tuned = worst < (name == "Prowl" ? (k == 8 ? 25 : 16) : k == 2 || k == 6 || k == 8 ? 24 : 16);
+            say (tuned && quietest > -34 && loudest < -8 && gap > 1.5f && latest < 25, name + ", " + sounds[k].fromLastOccurrenceOf (": ", false, false) + ": within " + juce::String (worst, 0) + " cents (note " + juce::String (worstNote) + "), " + juce::String (quietest, 0) + " to " + juce::String (loudest, 0) + " dB, "
+                     + juce::String (gap, 0) + " dB from soft to hard, speaks within " + juce::String (latest, 0) + " ms");
+        }
+    }
+    {
+        const auto kits = dynamic_cast<juce::AudioParameterChoice*> (makeOne ("Racket")->param ("kit"))->choices;
+        for (int k = 0; k < kits.size() - 1; ++k)
+        {
+            auto p = makeOne ("Racket");
+            Head head;
+            head.playing = false;
+            set (*p, { { "kit", (float) k }, { "punch", 0 }, { "room", 0 } });
+            start (*p, head, 48000, 128);
+            juce::String levels;
+            bool ok = true;
+            for (int note : { 36, 38, 39, 42, 46, 50, 41, 51, 49, 54 })
+            {
+                std::vector<Note> sent;
+                const auto a = play (*p, head, 72000 * 3, { on (0, note, 1.0f), off (4000, note) }, sent, 128);
+                const float peak = toDb (peakOf (a));
+                ok &= peak > (note == 42 || note == 54 ? -22 : -18) && peak < 0;
+                levels << note << ":" << juce::String (peak, 0) << " ";
+            }
+            say (ok, "Racket, " + kits[k].fromLastOccurrenceOf (": ", false, false) + ", peaks in dB: " + levels.trim());
+        }
+    }
+
+    // Changing the sound while it plays brings in the new one without a restart.
+    {
+        auto p = makeOne ("Prowl");
+        Head head;
+        head.playing = false;
+        start (*p, head, 48000, 256);
+        std::vector<Note> sent;
+        play (*p, head, 24000, { on (0, 33), off (12000, 33) }, sent);
+        p->setParam ("sound", 3);
+        bool sounded = false;
+        for (int i = 0; i < 40 && ! sounded; ++i) { juce::Thread::sleep (50); sounded = rmsOf (play (*p, head, 12000, { on (0, 33), off (9000, 33) }, sent)) > 0.01f; }
+        say (sounded, "Sounds load in the background while it plays");
+    }
+
+    // The arp.
+    auto arp = [&] (std::vector<Setting> settings, const std::vector<Note>& keys, int length, bool running, std::vector<Note>& sent)
+    {
+        auto p = makeOne ("Swoon");
+        Head head;
+        head.playing = running;
+        set (*p, { { "colour", 0 }, { "strange", 0 }, { "bass", 0 }, { "rate", 7 }, { "open", 0 } });
+        set (*p, settings);
+        start (*p, head, 48000, 300);
+        play (*p, head, length, keys, sent, 300);
+        return p;
+    };
+    auto notesOf = [] (const std::vector<Note>& sent) { std::vector<int> v; for (auto& n : starts (sent)) v.push_back (n.message.getNoteNumber()); return v; };
+    auto onGrid = [] (const std::vector<Note>& sent, double each) { double worst = 0; for (auto& n : starts (sent)) worst = std::max (worst, std::fabs (n.at - std::round (n.at / each) * each)); return worst; };
+    {
+        std::vector<Note> sent;
+        const std::vector<Note> keys { on (0, 60), off (47000, 60), on (48000, 65), off (95000, 65) };
+        arp ({ { "motion", 4 }, { "octaves", 1 } }, keys, 120000, true, sent);
+        const auto v = notesOf (sent);
+        // Up and down over six notes takes ten steps, and no note comes twice running.
+        bool good = v.size() == 16 && balanced (sent) && onGrid (sent, 6000) < 3;
+        for (size_t i = 1; i < v.size(); ++i) good &= v[i] != v[i - 1];
+        for (size_t i = 1; i < 6 && good; ++i) good &= v[i] > v[i - 1];
+        good = good && v[5] - v[0] >= 12 && v[6] == v[4] && v[7] == v[3];
+        say (good, "Swoon: up and down over two octaves, sixteen steps on the grid through a chord change");
+        for (auto& [motion, what] : { std::pair (2, "Up"), std::pair (3, "Down"), std::pair (5, "Outside in"), std::pair (6, "Thumb"), std::pair (7, "Wander"), std::pair (8, "Pulse"), std::pair (9, "Off-beats") })
+        {
+            sent.clear();
+            arp ({ { "motion", (float) motion }, { "gate", 1.5f }, { "swing", 0.5f }, { "octaves", 2 } }, keys, 120000, true, sent);
+            const auto w = notesOf (sent);
+            bool repeats = false;
+            for (size_t i = 1; i < w.size(); ++i) repeats |= motion < 8 && w[i] == w[i - 1];
+            say (balanced (sent) && ! repeats && (int) w.size() >= (motion < 8 ? 15 : 45), juce::String ("Swoon: ") + what + " with long notes and swing, " + juce::String ((int) w.size()) + " notes, every one of them ends");
+        }
+        sent.clear();
+        arp ({ { "motion", 2 }, { "swing", 1 } }, { on (0, 60) }, 48000, true, sent);
+        const auto swung = starts (sent);
+        say (swung.size() >= 4 && std::abs (swung[1].at - swung[0].at - 8160) < 4 && std::abs (swung[2].at - swung[0].at - 12000) < 4, "Swoon: swing moves the off steps and leaves the others alone");
+        sent.clear();
+        arp ({ { "motion", 2 }, { "bass", 1 } }, { on (0, 60), off (40000, 60) }, 60000, true, sent);
+        const auto withBass = starts (sent);
+        int low = 0;
+        for (auto& n : withBass) low += n.message.getNoteNumber() < 48 ? 1 : 0;
+        say (low == 1 && balanced (sent), "Swoon: the bass rings once under an arp instead of joining in");
+        sent.clear();
+        arp ({ { "motion", 2 }, { "latch", 1 } }, { on (0, 60), off (3000, 60), on (48000, 67), off (50000, 67) }, 96000, false, sent);
+        const auto latched = starts (sent);
+        int late = 0, wrong = 0;
+        for (auto& n : latched) { late += n.at > 60000 ? 1 : 0; const int pc = n.message.getNoteNumber() % 12; wrong += n.at > 48100 && pc != 7 && pc != 11 && pc != 2 ? 1 : 0; }
+        say (late >= 5 && wrong == 0, "Swoon: Latch keeps going after you let go, and the next chord takes over");
+    }
+
+    // What each handle hands over.
+    {
+        auto read = [] (const juce::File& f) { std::vector<std::pair<double, int>> v; juce::MidiFile m; juce::FileInputStream in (f); if (in.openedOk() && m.readFrom (in)) for (auto* e : *m.getTrack (0)) if (e->message.isNoteOn()) v.push_back ({ e->message.getTimeStamp() / 960.0, e->message.getNoteNumber() }); return v; };
+        for (bool running : { false, true })
+        {
+            auto p = makeOne ("Swoon");
+            Head head;
+            head.playing = running;
+            head.ppq = 16;
+            set (*p, { { "colour", 0 }, { "strum", 0 }, { "bass", 0 } });
+            start (*p, head, 48000, 256);
+            // Two chords, five seconds of nothing, then three more. The last is still held.
+            const std::vector<Note> keys { on (24000, 60), off (40000, 60), on (48000, 65), off (70000, 65), on (312000, 67), off (330000, 67), on (336000, 69), off (380000, 69), on (384000, 60) };
+            std::vector<Note> sent;
+            play (*p, head, 420000, keys, sent);
+            const auto last = read (p->played (true)), all = read (p->played (false));
+            const double lead = running ? 1.0 : 0.0;   // 13 beats after a bar line at 16 is one beat into a bar
+            say (last.size() == 9 && all.size() == 15 && std::fabs (last[0].first - lead) < 0.02 && std::fabs (last[3].first - lead - 1.0) < 0.02 && std::fabs (last[6].first - lead - 3.0) < 0.02,
+                 juce::String ("Swoon: drags out the last phrase alone (") + juce::String ((int) last.size() / 3) + " chords) or everything (" + juce::String ((int) all.size() / 3) + " chords), " + (running ? "in its place in the bar" : "from its first note"));
+        }
+        auto p = makeOne ("Swoon");
+        say (! p->played (true).existsAsFile(), "Swoon: nothing played, nothing to drag");
+    }
+}

@@ -31,11 +31,14 @@ Param late (Param p);       // added after a release: the host sees it last, so 
 
 struct Setting { juce::String id; float value; };
 
+// Headings in the preset menu, in order.
+inline constexpr const char* kGroups[] { "Everyday", "Styles", "Moving", "Stutter", "Drums", "Bass", "Vocals", "Instruments", "Strange" };
+
 struct Preset
 {
     juce::String name;
     std::vector<Setting> values;   // anything not listed goes to its default; the first preset is how the plugin opens
-    juce::String group;            // heading it sits under in the menu
+    juce::String group;            // heading it sits under in the menu, one of kGroups
 };
 
 enum class MixLaw
@@ -54,7 +57,7 @@ struct Info
     float defaultMix = 1.0f;
     double tailSeconds = 1.0;
     bool sidechain = false;
-    bool instrument = false;               // no audio input and no Mix
+    bool instrument = false;               // no Mix, and no audio input except a sidechain
     bool notesIn = false, notesOut = false;
     int canvasHeight = 270;
     std::vector<Param> params;
@@ -81,6 +84,7 @@ protected:
 };
 
 class Plugin : public juce::AudioProcessor,
+               public juce::VST3ClientExtensions,
                private juce::AsyncUpdater
 {
 public:
@@ -103,6 +107,7 @@ public:
     bool isAsleep() const { return asleep.load (std::memory_order_relaxed); }
 
     virtual std::unique_ptr<Canvas> createCanvas() = 0;
+    virtual juce::File played (bool /*lastPhrase*/) const { return {}; }   // what was played on it, as MIDI
     virtual void settle() {}   // finish background work now; used by the offline tests
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -122,6 +127,8 @@ public:
     void changeProgramName (int, const juce::String&) override  {}
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
+    bool getPluginHasMainInput() const override                 { return ! info.instrument; }   // or hosts would take the sidechain for the track's own sound
     juce::AudioProcessorParameter* getBypassParameter() const override { return param ("bypass"); }
 
 protected:
@@ -148,7 +155,6 @@ protected:
     const float *dryL = nullptr, *dryR = nullptr;   // input delayed to line up with the output
     float *mixL = nullptr, *mixR = nullptr;         // what Mix blends with: starts as dryL and dryR, render() may line it up better
     const float *keyL = nullptr, *keyR = nullptr;   // sidechain if connected, otherwise the input
-    double sideSilentFor = 1.0e9;                   // samples since the sidechain last made a sound
     int maxLatency = 0;                  // set in prepareDsp
 
 private:

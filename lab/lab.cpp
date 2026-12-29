@@ -114,6 +114,8 @@ bool clean (const Audio& a)
 void start (juce::AudioProcessor& p, Head& head, double sr, int block)
 {
     p.setPlayHead (&head);
+    // A listening instrument hears whatever run() is given, through its sidechain.
+    if (auto* q = dynamic_cast<Plugin*> (&p); q != nullptr && q->info.instrument) q->enableAllBuses();
     p.setRateAndBufferSizeDetails (sr, block);
     p.prepareToPlay (sr, block);
 }
@@ -246,7 +248,8 @@ void testPlugin (Registry::Make make)
 
     // Presets: finite, not silent, not dangerously loud, and quiet again afterwards.
     const int presets = (int) make()->info.presets.size();
-    for (int i = 0; instrument && i < presets; ++i)
+    const bool listens = dynamic_cast<Player*> (make().get()) != nullptr;
+    for (int i = 0; instrument && ! listens && i < presets; ++i)
     {
         auto p = make();
         Head head;
@@ -258,6 +261,7 @@ void testPlugin (Registry::Make make)
         a.clear();
         run (*p, head, a, 256, nullptr, nullptr, &notes, &sent);
         const auto label = p->info.presets[(size_t) i].name;
+        check (std::any_of (std::begin (kGroups), std::end (kGroups), [&] (auto* g) { return p->info.presets[(size_t) i].group == g; }), label + " is in the preset menu");
         const float loud = toDb (rmsOf (a, 0, 48000 * 8)), peak = toDb (peakOf (a));
         check (clean (a), label + " produced bad samples");
         check (loud > -34 && loud < -10, label + " plays at " + juce::String (loud, 1) + " dB");
@@ -267,7 +271,7 @@ void testPlugin (Registry::Make make)
         check (p->isAsleep(), label + " does not go to sleep");
         std::cout << "    " << label.paddedRight (' ', 26) << juce::String (loud, 1).paddedLeft (' ', 6) << " dB, peak " << juce::String (peak, 1).paddedLeft (' ', 5) << " dB, " << (int) sent.size() / 2 << " notes" << std::endl;
     }
-    for (int i = 0; ! instrument && i < presets; ++i)
+    for (int i = 0; (! instrument || listens) && i < presets; ++i)
     {
         auto p = make();
         Head head;
@@ -279,12 +283,13 @@ void testPlugin (Registry::Make make)
         const float before = rmsOf (a);
         std::vector<Note> sent;
         const auto notes = fingers (48000, 6, true);
-        run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && name != "Prowl" ? &notes : nullptr, &sent);
+        run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && ! listens ? &notes : nullptr, &sent);
         const float change = toDb (rmsOf (a) / before), peak = toDb (peakOf (a));
         const auto label = p->info.presets[(size_t) i].name;
+        check (std::any_of (std::begin (kGroups), std::end (kGroups), [&] (auto* g) { return p->info.presets[(size_t) i].group == g; }), label + " is in the preset menu");
         check (clean (a), label + " produced bad samples");
         check (change > -14 && change < 8, label + " changes level by " + juce::String (change, 1) + " dB");
-        check (peak < 12, label + " peaks at " + juce::String (peak, 1) + " dB");
+        check (peak < (listens ? 0 : 12), label + " peaks at " + juce::String (peak, 1) + " dB");
 
         Audio quiet (2, 48000 * 40);
         quiet.clear();
@@ -802,7 +807,7 @@ void shots (const juce::File& folder, const juce::String& only, int preset)
             a = more;
         }
         if (p->getName() == "Lilt") a = labsong::makeVoice (48000, { 60, 62, 64, 67, 65, 64, 62, 64 }, 0.55);
-        if (p->info.instrument) notes = { { 100, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
+        if (p->getName() == "Swoon") notes = { { 100, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
         // Pictures that scroll need to be looked at while it plays.
         for (int pos = 0; pos < a.getNumSamples(); pos += 1600)
         {
@@ -881,15 +886,16 @@ void render (const juce::File& folder, const juce::String& only, const juce::Str
             for (auto& s : sources)
             {
                 auto p = make();
-                if (p->info.instrument && &s != &sources.front()) continue;
+                const bool listens = dynamic_cast<Player*> (p.get()) != nullptr;
+                if (p->info.instrument && ! listens && &s != &sources.front()) continue;
                 Head head;
                 p->applyPreset (i);
                 if (wet) p->setParam ("mix", 1);
                 start (*p, head, 48000, 256);
                 auto a = s.audio;
-                if (p->info.instrument) a.clear();
+                if (p->info.instrument && ! listens) a.clear();
                 const auto notes = fingers (48000, 8, ! p->info.instrument);
-                run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && p->getName() != "Prowl" ? &notes : nullptr);
+                run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && dynamic_cast<Player*> (p.get()) == nullptr ? &notes : nullptr);
                 save (a, 48000, folder.getChildFile (p->getName()).getChildFile (juce::String (i + 1) + " " + p->info.presets[(size_t) i].name + " - " + s.name + ".wav"));
             }
 }
@@ -923,9 +929,9 @@ int host (const juce::File& file, bool names)
             Head head;
             start (*p, head, 48000, 128);
             auto a = chords (48000, 16);
-            const auto notes = fingers (48000, 16, ! d->isInstrument);
+            const auto notes = fingers (48000, 16, false);
             std::vector<Note> sent;
-            run (*p, head, a, 128, nullptr, nullptr, p->acceptsMidi() ? &notes : nullptr, &sent);
+            run (*p, head, a, 128, nullptr, nullptr, d->name == "Swoon" ? &notes : nullptr, &sent);
             head.playing = false;
             Audio last (2, 48000);
             last.clear();
@@ -958,6 +964,7 @@ int main (int argc, char** argv)
         if (args.size() < 2) testPromises();
         if (args.size() < 2 || args[1] == "listening") testListening();
         if (args.size() < 2 || args[1] == "voices") testVoices();
+        if (args.size() < 2 || args[1] == "instruments") testInstruments();
         std::cout << (failures == 0 ? "All checks passed." : juce::String (failures) + " checks failed.") << std::endl;
         return failures == 0 ? 0 : 1;
     }

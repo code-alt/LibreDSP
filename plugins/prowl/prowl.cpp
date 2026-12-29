@@ -2,13 +2,15 @@
 // writes rhythm and roles (root, fifth, a step towards the next chord); which note a
 // role means is settled at the last moment, so a surprise chord change is followed.
 #include "player.h"
+#include "prowl_sounds.h"
+#include "samples.h"
 
 namespace
 {
 using namespace ldsp;
 
 enum { wander, busy, lockIn, length, glide, swing, loose, bite, sound, octave, keyChoice, notesIn, firstShared };
-enum { finger, sub, boom, reese, rubber, fuzz, notesOnly };
+enum { finger, pick, mellow, upright, fuzz, sub, boom, analog, reese, notesOnly };   // up to fuzz: recordings
 enum { fromBelow = 1, fromAbove = 2, stepBelow = 3, degree = 40 };   // degree + n: n scale steps above the chord's root
 
 Info makeInfo()
@@ -16,10 +18,8 @@ Info makeInfo()
     Info i;
     i.name = "Prowl";
     i.theme = { juce::Colour (0xff1f3d36), juce::Colour (0xffe9efd9), juce::Colour (0xffd7f205) };
-    i.mixLaw = MixLaw::balance;
-    i.defaultMix = 0.5f;
     i.tailSeconds = 2;
-    i.sidechain = true;
+    i.instrument = i.sidechain = true;
     i.notesIn = i.notesOut = true;
     i.canvasHeight = 322;
     i.params = {
@@ -31,29 +31,33 @@ Info makeInfo()
         knob ("swing", "Swing", 0, 1, 0, Unit::percent, "Pushes every other sixteenth late, on top of what the style does already."),
         knob ("loose", "Loose", 0, 1, 0.25f, Unit::percent, "A sequencer at zero, a person in the middle."),
         knob ("bite", "Bite", 0, 1, 0.4f, Unit::percent, "Dark and round, or bright and driven."),
-        offPanel (choice ("sound", "Sound", { "Sound: Finger", "Sound: Sub", "Sound: Boom", "Sound: Reese", "Sound: Rubber", "Sound: Fuzz", "Notes only" }, 0, "The built-in sounds. Notes go out either way, so you can play any bass with them.")),
+        offPanel (choice ("sound", "Sound", { "Sound: Finger", "Sound: Pick", "Sound: Mellow", "Sound: Upright", "Sound: Fuzz", "Sound: Sub", "Sound: 808", "Sound: Analog", "Sound: Reese", "Notes only" }, 0, "The built-in sounds. Notes go out either way, for any other bass. With the project stopped, or Auto off, your keys play them.")),
         offPanel (noDice (choice ("octave", "Octave", { "Low", "Middle", "High" }, 0, "How low the bass sits."))),
         offPanel (noDice (choice ("key", "Key", keyChoices(), 0, "Listen works it out from the song. Pick one if it gets it wrong."))),
-        offPanel (sticky (choice ("notes", "Notes In", { "In: Chords", "In: Kick" }, 0, "What notes sent to Prowl mean: chords to follow, or a kick drum to play with."))),
+        offPanel (sticky (choice ("notes", "Notes In", { "In: Chords", "In: Kick" }, 0, "What notes sent to Prowl mean while it plays: chords to follow, or a kick drum to play with."))),
     };
     for (auto& p : playerParams()) i.params.push_back (p);
     auto s = [] (int style) { return (float) (style + 1); };
     i.presets = {
         { "Song Bass", {}, "Everyday" },
         { "Just The Roots", { { "wander", 0 }, { "busy", .15f }, { "lockin", .4f }, { "length", .85f }, { "glide", 0 }, { "loose", .1f } }, "Everyday" },
-        { "Glued To The Kick", { { "wander", .1f }, { "busy", .5f }, { "lockin", 1 }, { "length", .45f }, { "glide", .05f }, { "loose", .1f } }, "Everyday" },
+        { "Glued To The Kick", { { "sound", pick }, { "wander", .1f }, { "busy", .5f }, { "lockin", 1 }, { "length", .45f }, { "glide", .05f }, { "loose", .1f } }, "Everyday" },
         { "Clean Sub", { { "sound", sub }, { "wander", .05f }, { "busy", .25f }, { "length", .9f }, { "bite", .15f }, { "loose", .05f } }, "Everyday" },
-        { "Radio Pop", { { "style", s (pop) }, { "sound", rubber }, { "wander", .2f }, { "busy", .5f }, { "bite", .3f }, { "length", .5f }, { "loose", .05f } }, "Styles" },
-        { "Eighths All Night", { { "style", s (rock) }, { "sound", fuzz }, { "wander", .15f }, { "busy", .6f }, { "length", .55f }, { "bite", .4f }, { "loose", .3f } }, "Styles" },
-        { "Pocket", { { "style", s (rnb) }, { "wander", .5f }, { "busy", .45f }, { "glide", .3f }, { "loose", .5f }, { "bite", .3f } }, "Styles" },
-        { "Dusty Loop", { { "style", s (boomBap) }, { "wander", .35f }, { "busy", .4f }, { "bite", .12f }, { "loose", .45f }, { "length", .7f } }, "Styles" },
-        { "Sliding Boom", { { "style", s (trap) }, { "sound", boom }, { "wander", .3f }, { "busy", .4f }, { "glide", .65f }, { "length", 1 }, { "bite", .45f }, { "loose", .03f } }, "Styles" },
-        { "Off The Beat", { { "style", s (house) }, { "sound", rubber }, { "wander", .25f }, { "busy", .5f }, { "length", .35f }, { "bite", .45f }, { "loose", .03f } }, "Styles" },
+        { "Round And Warm", { { "sound", mellow }, { "wander", .2f }, { "busy", .35f }, { "length", .8f }, { "bite", .35f } }, "Everyday" },
+        { "Radio Pop", { { "style", s (pop) }, { "sound", analog }, { "wander", .2f }, { "busy", .5f }, { "bite", .35f }, { "length", .5f }, { "loose", .05f } }, "Styles" },
+        { "Eighths All Night", { { "style", s (rock) }, { "sound", pick }, { "wander", .15f }, { "busy", .6f }, { "length", .55f }, { "bite", .65f }, { "loose", .3f } }, "Styles" },
+        { "Wall Of Fuzz", { { "style", s (rock) }, { "sound", fuzz }, { "wander", .15f }, { "busy", .5f }, { "length", .8f }, { "bite", .5f }, { "loose", .25f } }, "Styles" },
+        { "Pocket", { { "style", s (rnb) }, { "sound", mellow }, { "wander", .5f }, { "busy", .45f }, { "glide", .3f }, { "loose", .5f }, { "bite", .5f } }, "Styles" },
+        { "Dusty Loop", { { "style", s (boomBap) }, { "sound", upright }, { "wander", .35f }, { "busy", .4f }, { "bite", .35f }, { "loose", .45f }, { "length", .7f } }, "Styles" },
+        { "Sliding Boom", { { "style", s (trap) }, { "sound", boom }, { "wander", .3f }, { "busy", .4f }, { "glide", .65f }, { "length", 1 }, { "bite", .4f }, { "loose", .03f } }, "Styles" },
+        { "Off The Beat", { { "style", s (house) }, { "sound", analog }, { "wander", .25f }, { "busy", .5f }, { "length", .35f }, { "bite", .5f }, { "loose", .03f } }, "Styles" },
         { "Rolling Reese", { { "style", s (breaks) }, { "sound", reese }, { "wander", .3f }, { "busy", .5f }, { "glide", .3f }, { "length", .95f }, { "bite", .5f } }, "Styles" },
-        { "Slap Happy", { { "style", s (funk) }, { "wander", .55f }, { "busy", .75f }, { "length", .25f }, { "bite", .75f }, { "loose", .3f } }, "Styles" },
+        { "Sixteenth Funk", { { "style", s (funk) }, { "wander", .55f }, { "busy", .75f }, { "length", .25f }, { "bite", .75f }, { "loose", .3f } }, "Styles" },
+        { "Post-Rock Floor", { { "style", s (postRock) }, { "sound", pick }, { "wander", .1f }, { "busy", .5f }, { "length", .9f }, { "bite", .55f }, { "loose", .3f } }, "Styles" },
+        { "Smoky Upright", { { "style", s (slowBurn) }, { "sound", upright }, { "wander", .6f }, { "busy", .4f }, { "length", .75f }, { "loose", .55f }, { "bite", .5f } }, "Styles" },
         { "One Long Drone", { { "style", s (postRock) }, { "sound", reese }, { "wander", 0 }, { "busy", 0 }, { "length", 1 }, { "bite", .3f }, { "glide", .5f } }, "Styles" },
-        { "Walks Off", { { "wander", .85f }, { "busy", .65f }, { "lockin", .3f }, { "loose", .4f } }, "Strange" },
-        { "Mind Of Its Own", { { "sound", rubber }, { "wander", 1 }, { "busy", .8f }, { "glide", .5f }, { "bite", .7f }, { "length", .5f } }, "Strange" },
+        { "Walks Off", { { "sound", upright }, { "wander", .85f }, { "busy", .65f }, { "lockin", .3f }, { "loose", .4f } }, "Strange" },
+        { "Mind Of Its Own", { { "sound", analog }, { "wander", 1 }, { "busy", .8f }, { "glide", .5f }, { "bite", .7f }, { "length", .5f } }, "Strange" },
         { "Something Under The Floor", { { "sound", fuzz }, { "wander", .4f }, { "busy", .2f }, { "glide", .9f }, { "length", 1 }, { "bite", .8f } }, "Strange" },
     };
     return i;
@@ -78,18 +82,20 @@ const Line lines[kStyles] {
 class BassVoice
 {
 public:
-    void prepare (double rate) { sr = rate; string.prepare ((int) (sr / 25)); reset(); }
+    void prepare (double rate) { sr = rate; reset(); }
     void reset()
     {
-        string.clear();
-        env = pluck = amp = 0; held = false; p1 = p2 = p3 = 0;
+        for (auto& s : strings) s = {};
         for (auto& f : filter) f.reset();
-        lp1 = lp2 = {}; dc = {};
         for (auto& s : sat) s.reset();
+        lows = highs = dc[0] = dc[1] = sideCut = {};
+        env = pluck = amp = drop = click = squeeze = 0;
+        p1 = p2 = p3 = drift = 0;
+        held = false;
         note = target = 40;
     }
 
-    void start (int midi, float velocity, bool slide, float slideMs, int kind)
+    void start (int midi, float velocity, bool slide, float slideMs, int kind, const Pack* pack, uint32_t turn)
     {
         target = (float) midi;
         const bool legato = slide && amp > 0.02f;
@@ -97,89 +103,142 @@ public:
         step = legato ? 1.0f - std::exp (-1000.0f / (slideMs * 0.35f * (float) sr)) : 1.0f;
         vel = velocity;
         held = true;
-        if (! legato || kind == finger)
+        if (pack != nullptr && (! legato || std::fabs (target - note) > 7.5f || ! strings[live].sound.on()))
         {
-            pluck = 1;
-            if (kind == finger) burst = (int) (sr / hz());
-            if (! legato) { env = 1; if (kind == sub || kind == boom) p1 = 0; }
+            // A far slide lands on a freshly played string. Stretching one recording that far sounds like a toy.
+            note = target;
+            strings[live].leaving = true;
+            live ^= 1;
+            auto& s = strings[live];
+            const auto* take = &pack->pick (midi, velocity, turn);
+            if (take == lastTake) take = &pack->pick (midi, velocity, turn + 1);
+            lastTake = take;
+            s.sound.start (*pack, *take);
+            s.level = 1;
+            s.leaving = false;
         }
-        drop = legato ? 0.0f : 1.0f;
+        if (! legato)
+        {
+            if (amp < 0.02f) touch = 0.42f + 0.58f * vel;
+            pluck = env = drop = 1;
+            click = kind == boom ? 1.0f : 0.0f;
+            if (kind == sub || kind == boom) { if (amp < 0.02f) p1 = 0; }
+        }
+        else pluck = std::max (pluck, 0.5f);
     }
     void stop() { held = false; }
 
-    void add (float* out, int n, int kind, float bite)
+    void add (float* l, float* r, int n, int kind, float bite)
     {
-        const float up = 1.0f - std::exp (-1.0f / (0.0025f * (float) sr)), down = 1.0f - std::exp (-1.0f / ((kind == boom ? 0.09f : 0.028f) * (float) sr));
-        const float pluckFall = std::exp (-1.0f / ((kind == rubber ? 0.11f : 0.16f) * (float) sr));
-        const float fade = std::exp (-1.0f / ((kind == boom ? 1.1f : kind == rubber ? 1.6f : 6.0f) * (float) sr)), dropFall = std::exp (-1.0f / (0.018f * (float) sr));
-        const float drive = kind == fuzz ? 3.0f + 14.0f * bite : kind == boom ? 1.0f + 3.5f * bite : 1.0f + 1.6f * bite;
+        const bool recorded = kind <= fuzz;
+        const float up = 1.0f - std::exp (-1.0f / (0.002f * (float) sr)), down = 1.0f - std::exp (-1.0f / ((kind == boom ? 0.07f : kind == upright ? 0.10f : kind == reese ? 0.05f : 0.035f) * (float) sr));
+        const float swap = std::exp (-1.0f / (0.006f * (float) sr)), pluckFall = std::exp (-1.0f / ((0.10f + 0.12f * (1 - bite)) * (float) sr));
+        const float fade = std::exp (-1.0f / ((kind == boom ? 0.95f : kind == analog ? 2.2f : 30.0f) * (float) sr)), dropFall = std::exp (-1.0f / (0.011f * (float) sr)), clickFall = std::exp (-1.0f / (0.0016f * (float) sr));
+        const float squash = Follower::coef (6, sr), let = Follower::coef (kind == fuzz ? 60.0f : 160.0f, sr);
+        const float open = Svf::coef (kind == mellow ? 500.0f * std::exp2 (4.4f * bite) : 800.0f * std::exp2 (4.5f * bite), sr);
+        const float edge = clamp01 ((bite - 0.35f) / 0.65f), push = 1.0f + 5.0f * edge * edge;
         for (int i = 0; i < n; ++i)
         {
             note += step * (target - note);
             const float f = hz(), inc = f / (float) sr;
             amp += (held ? up : down) * ((held ? 1.0f : 0.0f) - amp);
-            pluck *= pluckFall;
             env *= fade;
+            pluck *= pluckFall;
             drop *= dropFall;
-            float x = 0;
-            switch (kind)
+            click *= clickFall;
+            drift += 0.23f / (float) sr; drift -= std::floor (drift);
+            float x = 0, side = 0;
+            if (recorded)
             {
-                case finger:
+                for (auto& s : strings)
+                    if (s.sound.on())
+                    {
+                        if (s.leaving) { s.level *= swap; if (s.level < 1.0e-3f) { s.sound.stop(); continue; } }
+                        float a, b;
+                        s.sound.next (std::exp2 ((note - s.sound.take->note) / 12.0f) * Pack::kRate / sr, a, b);
+                        x += a * s.level * (s.leaving ? 1.0f : amp);
+                    }
+                x *= 0.55f + 0.45f * vel;
+                // Evens out the strings, the way every recorded bass is.
+                squeeze += (std::fabs (x) > squeeze ? squash : let) * (std::fabs (x) - squeeze);
+                x *= squeeze > 0.10f ? std::pow (squeeze / 0.10f, kind == fuzz ? -0.75f : -0.5f) : 1.0f;
+                if (kind == fuzz)
                 {
-                    // A plucked string: a burst of noise going round a delay one cycle long.
-                    float in = 0;
-                    if (burst > 0) { --burst; in = lp1.lp (rng.bi(), OnePole::coef (500 + 4200 * bite * vel + 900 * vel, sr)) * vel * 2.2f; }
-                    const float a = OnePole::coef (1400 + 5000 * bite, sr), late = (1 - a) / a;   // how long the damping filter takes at low pitch
-                    const float back = lp2.lp (string.read (std::max (2.0f, (float) sr / f - 1.0f - late)), a);
-                    string.push (in + back * (held ? std::exp (-1.0f / (f * 1.9f)) : std::exp (-1.0f / (f * 0.05f))));
-                    x = 1.5f * back + 0.30f * vel * amp * env * std::sin (kTau * advance (p1, inc));
+                    // The lows stay clean. Everything else goes through two overdriven stages and a speaker.
+                    const float low = lows.lp (x, OnePole::coef (130, sr)), rest = x - low;
+                    filter[0].tick (rest, Svf::coef (850, sr), 1.1f);
+                    float y = sat[0].tick ((rest + 1.2f * filter[0].bp) * (14.0f + 90.0f * bite * bite));
+                    y = sat[1].tick (highs.hp (y, OnePole::coef (90, sr)) * (1.6f + 3.0f * bite));
+                    filter[1].tick (y, Svf::coef (1700 + 3600 * bite, sr), 1.15f);
+                    filter[2].tick (filter[1].lp, Svf::coef (3000 + 3800 * bite, sr), 0.9f);
+                    x = 1.5f * low + 0.30f * filter[2].lp;
+                }
+                else
+                {
+                    x = sat[0].tick (x * 2.0f * push) / (2.0f * std::pow (push, 0.7f));
+                    filter[0].tick (x, open, 1.3f);
+                    filter[1].tick (filter[0].lp, Svf::coef (1900, sr), 1.0f);
+                    x = 1.5f * (filter[0].lp + 0.6f * edge * filter[1].bp);
+                }
+            }
+            else switch (kind)
+            {
+                case sub:
+                {
+                    advance (p1, inc);
+                    x = std::sin (kTau * p1) + bite * (0.30f * std::sin (2 * kTau * p1) + 0.16f * std::sin (3 * kTau * p1));
+                    x = sat[0].tick (x * (1.0f + bite)) * 0.62f * amp * (0.7f + 0.3f * vel);
                     break;
                 }
-                case sub:
-                    x = std::sin (kTau * advance (p1, inc)) * amp;
-                    x += bite * 0.35f * std::sin (2 * kTau * p1) * amp;
-                    x *= 0.9f;
-                    break;
                 case boom:
-                    x = std::sin (kTau * advance (p1, inc * (1 + 2.2f * drop))) * amp * (0.15f + 0.85f * env) * 1.05f + 0.12f * drop * rng.bi();
+                {
+                    advance (p1, inc * (1.0f + 3.2f * drop));
+                    x = std::sin (kTau * p1) * amp * env * (0.75f + 0.25f * vel);
+                    x += click * highs.lp (rng.bi(), OnePole::coef (2600, sr)) * 0.5f * vel;
+                    const float hard = 1.15f + 6.0f * bite * bite;
+                    x = sat[0].tick (x * hard + 0.12f * bite) - 0.12f * bite;
+                    filter[0].tick (x, Svf::coef (1200 + 5000 * bite, sr), 1.3f);
+                    x = 0.72f * filter[0].lp;
                     break;
+                }
+                case analog:
+                {
+                    // Two oscillators and a sub into a filter with a bit of a growl.
+                    const float saw1 = saw (p1, inc), saw2 = saw (p2, inc * 1.0036f), below = saw (p3, inc * 0.5f);
+                    float half = p3 + 0.5f; half -= std::floor (half);
+                    const float square = below - (2 * half - 1);
+                    x = sat[0].tick ((0.55f * saw1 + 0.40f * saw2 + 0.27f * square) * 1.3f);
+                    const float g = Svf::coef (std::min (14000.0f, f * (1.3f + 2.5f * bite) + (180 + 5200 * bite) * pluck * (0.35f + 0.65f * vel)), sr);
+                    filter[0].tick (x, g, 1.35f);
+                    filter[1].tick (filter[0].lp, g, 0.95f - 0.60f * bite);
+                    x = sat[1].tick (filter[1].lp * 1.6f) * 0.62f * amp * (0.35f + 0.65f * env);
+                    break;
+                }
                 case reese:
                 {
-                    const float saw = blepSaw (p1, inc * 1.0045f) + blepSaw (p2, inc * 0.9957f) + 0.7f * blepSaw (p3, inc * 0.5f);
-                    const float g = Svf::coef (140 + 2600 * bite * bite + 300 * vel, sr);
-                    filter[0].tick (saw * 0.42f, g, 1.1f);
-                    x = filter[0].lp * amp;
-                    break;
-                }
-                case rubber:
-                {
-                    const float saw = blepSaw (p1, inc), other = blepSaw (p2, inc);
-                    if (std::fabs (p2 - p1) < 0.2f || std::fabs (p2 - p1) > 0.8f) { p2 = p1 + 0.46f; p2 -= std::floor (p2); }
-                    const float g = Svf::coef (f * (1.6f + 4 * bite) + (400 + 5200 * bite) * pluck * pluck * vel, sr);
-                    filter[0].tick ((saw - other) * 0.55f, g, 0.75f - 0.45f * bite);
-                    x = filter[0].lp * amp * (0.55f + 0.45f * env);
-                    break;
-                }
-                case fuzz:
-                {
-                    const float saw = blepSaw (p1, inc) * 0.5f + 0.5f * std::sin (kTau * p1);
-                    x = saw * amp * (0.4f + 0.6f * env);
+                    // Saws a hair apart. What differs between them goes to the sides, above the lows, so it stays solid in mono.
+                    const float a = saw (p1, inc * 1.0052f), b = saw (p2, inc * 0.9948f), below = std::sin (kTau * advance (p3, inc * 0.5f));
+                    const float g = Svf::coef (110 + 170 * bite + 3400 * bite * bite * (0.65f + 0.35f * std::sin (kTau * drift)) + 350 * vel * pluck, sr);
+                    filter[0].tick (0.5f * (a + b), g, 0.95f);
+                    filter[1].tick (0.5f * (a - b), g, 0.95f);
+                    x = (sat[0].tick (filter[0].lp * (1.4f + 2 * bite)) * 0.62f + 0.24f * below) * amp;
+                    side = sideCut.hp (filter[1].lp, OnePole::coef (220, sr)) * 0.55f * amp;
                     break;
                 }
             }
-            x *= kind == finger ? 1.0f : 0.55f + 0.45f * vel;
-            x = sat[0].tick (x * drive) / std::pow (drive, 0.62f);
-            if (kind == fuzz) { filter[1].tick (x, Svf::coef (900 + 4200 * bite, sr), 1.2f); x = filter[1].lp * 1.1f; }
-            out[i] += dc.hp (x, OnePole::coef (18, sr)) * 0.62f;
+            // How hard it is played, on top of what that does to the tone.
+            touch += 0.004f * (0.42f + 0.58f * vel - touch);
+            static constexpr float trims[9] { 1.36f, 1.40f, 1.45f, 1.45f, 0.95f, 0.72f, 0.62f, 0.80f, 0.60f };
+            const float low = OnePole::coef (20, sr), g = touch * trims[kind];
+            l[i] += dc[0].hp ((x + side) * g, low);
+            r[i] += dc[1].hp ((x - side) * g, low);
         }
     }
-
-    float level() const { return amp; }
 
 private:
     float hz() const { return 440.0f * std::exp2 ((note - 69.0f) / 12.0f); }
     static float advance (float& p, float inc) { p += inc; p -= std::floor (p); return p; }
-    static float blepSaw (float& p, float inc)
+    static float saw (float& p, float inc)
     {
         advance (p, inc);
         float y = 2 * p - 1;
@@ -188,14 +247,15 @@ private:
         return y;
     }
 
+    struct String { Playback sound; float level = 0; bool leaving = false; } strings[2];
+    int live = 0;
+    const Take* lastTake = nullptr;
     double sr = 48000;
-    Ring string;
-    Svf filter[2];
-    OnePole lp1, lp2, dc;
-    Sat sat[1];
+    Svf filter[3];
+    OnePole lows, highs, dc[2], sideCut;
+    Sat sat[2];
     Rng rng;
-    float note = 40, target = 40, step = 1, vel = 0, env = 0, pluck = 0, amp = 0, drop = 0, p1 = 0, p2 = 0, p3 = 0;
-    int burst = 0;
+    float note = 40, target = 40, step = 1, vel = 0, env = 0, pluck = 0, amp = 0, drop = 0, click = 0, squeeze = 0, touch = 1, p1 = 0, p2 = 0, p3 = 0, drift = 0;
     bool held = false;
 };
 
@@ -203,8 +263,11 @@ private:
 class Prowl : public Player
 {
 public:
-    Prowl() : Player (makeInfo(), firstShared) {}
+    Prowl() : Player (makeInfo(), firstShared), shelf (prowl_sounds::getNamedResource, { "finger", "pick", "mellow", "upright" }) {}
     std::unique_ptr<Canvas> createCanvas() override;
+
+    // Without a song it needs chords from your keys, or at least a key.
+    bool canLead() const override { return (int) val (keyChoice) > 0 || keysRoot.load (std::memory_order_relaxed) >= 0; }
 
     Key keyFor (const Moment& m) const
     {
@@ -256,14 +319,15 @@ public:
 
     int midiNote (const Hit& h, const Moment& m) const override
     {
-        const auto now = chordAt (m, h.at);
+        auto now = chordAt (m, h.at);
+        if (m.alone) if (const int r = keysRoot.load(); r >= 0) now = { r, keysQuality.load() };
         return noteFor (h, now, h.at < (float) m.slots * 0.5f - 0.5f && ! (m.chords[1] == now) ? m.chords[1] : m.next, keyFor (m));
     }
 
     void plan (const Moment& m, std::vector<Hit>& out) const override
     {
         const auto& line = lines[m.style];
-        const float roam = val (wander), dense = val (busy), follow = val (lockIn), human = val (loose), hold = val (length);
+        const float roam = val (wander), dense = val (busy), follow = m.alone ? 0.0f : val (lockIn), human = val (loose), hold = val (length);
         const float e = m.energy;
         const int tier = e < 0.34f ? 0 : e < 0.72f ? 1 : 2, slots = m.slots;
         const uint32_t part = seed (m.letter * 41 + m.style * 997 + 23), here = seed (m.bar * 617 + 9);
@@ -354,29 +418,54 @@ public:
             const uint32_t who = here + (uint32_t) i * 40503u + 91u;
             if ((int) h.at % 2 == 1) h.at += swung;
             h.at += line.late * (0.3f + 1.4f * human) + human * human * 0.2f * (hash01 (who) + hash01 (who + 1) - 1);
+            // A chord sent as notes arrives on the beat, so don't get there first.
+            if (keysRoot.load (std::memory_order_relaxed) >= 0) h.at = std::max (h.at, 0.02f);
             h.at = std::clamp (h.at, -0.3f, (float) slots - 0.05f);
             h.velocity = std::clamp (h.velocity * (1 + human * 0.3f * (hash01 (who + 2) - 0.5f)), 0.1f, 1.0f);
         }
     }
 
     std::atomic<int> sounding { -1 };
-    std::atomic<int> heardRoot { -1 }, heardQuality { 0 };
+    std::atomic<int> keysRoot { -1 }, keysQuality { 0 };   // the chord last sent to it
 
 private:
-    void prepareDsp() override { prepareListening(); voice.prepare (sr); }
+    void prepareDsp() override { prepareListening(); shelf.prepare (packFor ((int) val (sound))); voice.prepare (sr); }
+    static int packFor (int kind) { return kind == fuzz ? (int) pick : kind; }   // fuzz is the pick bass through an amp
+    bool keepAwake() const override { return Player::keepAwake() || current >= 0; }
     void resetDsp() override
     {
         resetListening();
         voice.reset();
-        current = -1; previous = -1; left = 0; corrected = {}; correctedHalf = -1; sinceKick = 1 << 30; pendingKick = -1; halfFor = 0; agree = 0;
+        current = -1; left = 0; pending = 0; keysFor = 0; byHand = false;
+        std::fill_n (down, 128, false);
+        keysRoot = -1; corrected = {}; correctedHalf = -1; sinceKick = 1 << 30; pendingKick = -1; halfFor = 0; agree = 0;
         sounding = -1;
     }
 
     void noteEvent (const juce::MidiMessage& msg, int offset) override
     {
-        if (msg.isAllNotesOff() || msg.isAllSoundOff()) { std::fill_n (down, 128, false); return; }
+        if (msg.isAllNotesOff() || msg.isAllSoundOff()) { std::fill_n (down, 128, false); if (byHand && current >= 0) left = offset; return; }
         if (! msg.isNoteOnOrOff()) return;
-        if ((int) val (notesIn) == 0) down[msg.getNoteNumber()] = msg.isNoteOn();
+        const int key = msg.getNoteNumber();
+        if ((! transport.playing && ! jamming.load (std::memory_order_relaxed)) || ! automatic())
+        {
+            // Nothing else is playing, so this is an ordinary bass: one note at a time, the last key wins.
+            down[key] = msg.isNoteOn();
+            if (msg.isNoteOn())
+            {
+                begin (key, msg.getFloatVelocity(), offset, (int64_t) 1 << 40, current >= 0 && byHand && current < 128 && down[current] && val (glide) > 0.01f);
+                byHand = true;
+            }
+            else if (key == current && byHand)
+            {
+                int other = -1;
+                for (int k = 0; k < 128; ++k) if (down[k]) other = k;
+                if (other >= 0) begin (other, 0.7f, offset, (int64_t) 1 << 40, val (glide) > 0.01f);
+                else left = offset;
+            }
+            return;
+        }
+        if ((int) val (notesIn) == 0) down[key] = msg.isNoteOn();
         else if (msg.isNoteOn() && (msg.getNoteNumber() == 35 || msg.getNoteNumber() == 36 || msg.getNoteNumber() == 24)) { pendingKick = offset; kickVelocity = msg.getFloatVelocity(); }
     }
 
@@ -396,8 +485,7 @@ private:
     // The chord to play now: keys first, then what is really sounding, then what was expected.
     Chord settle (Chord expectedChord, const Moment& m)
     {
-        Chord c;
-        if ((int) val (notesIn) == 0 && chordFromKeys (c)) return c;
+        if (keysFor > 0) return { keysRoot.load(), keysQuality.load() };
         if (! m.known && corrected.root >= 0) return corrected;
         return expectedChord;
     }
@@ -432,12 +520,35 @@ private:
         }
     }
 
+    // Chords sent as notes. The last one stays in force for a bar and a bit, so short stabs still lead.
+    void watchKeys (int n)
+    {
+        if ((int) val (notesIn) != 0 || (! transport.playing && ! jamming.load (std::memory_order_relaxed)) || ! automatic()) { keysFor = moveIn = 0; return; }
+        Chord c;
+        if (! chordFromKeys (c))
+        {
+            if (keysFor > 0 && (keysFor -= n) <= 0) { keysFor = 0; keysRoot = -1; }
+            return;
+        }
+        if (c.root != keysRoot.load()) moveIn = (int64_t) (0.045 * sr);
+        keysFor = (int64_t) (transport.barLength * 1.3 * 60.0 / transport.bpm * sr);
+        keysRoot = c.root;
+        keysQuality = c.quality;
+        if (moveIn > 0 && (moveIn -= n) <= 0 && current >= 0 && left > (int64_t) (0.03 * sr))
+        {
+            // No new note came with the new chord, and the one still ringing belongs to the old one.
+            Hit h;
+            h.what = degree;
+            begin (noteFor (h, c, c, keyFor (moment)), 0.8f, 0, left, true);
+        }
+    }
+
     void render (float* l, float* r, int n) override
     {
         std::fill_n (l, n, 0.0f);
         std::fill_n (r, n, 0.0f);
-        pending = 0;
         sinceKick = std::min (1 << 30, sinceKick + n);
+        watchKeys (n);
         follow (n);
         watch (n);
         if (pendingKick >= 0)
@@ -463,11 +574,12 @@ private:
         }
         const int kind = (int) val (sound);
         int done = 0;
-        auto run = [&] (int until) { if (kind != notesOnly && until > done) voice.add (l + done, until - done, kind, val (bite)); done = std::max (done, until); };
+        const auto* pack = kind <= fuzz ? shelf.get (packFor (kind), isNonRealtime()) : nullptr;
+        auto run = [&] (int until) { if (kind != notesOnly && until > done) voice.add (l + done, r + done, until - done, kind, val (bite)); done = std::max (done, until); };
         for (int i = 0; i < pending; ++i)
         {
             run (queue[i].offset);
-            voice.start (queue[i].note, queue[i].velocity, queue[i].slide, 30 + 260 * val (glide), kind);
+            voice.start (queue[i].note, queue[i].velocity, queue[i].slide, 30 + 260 * val (glide), kind, pack, rng.next() >> 8);
         }
         if (stopAt >= 0)
         {
@@ -478,12 +590,15 @@ private:
             sounding.store (-1, std::memory_order_relaxed);
         }
         run (n);
-        std::copy_n (l, n, r);
+        pending = 0;
     }
 
     void play (const Hit& h, int offset, const Moment& m, double samplesPerSixteenth) override
     {
         moment = m;
+        if (m.alone && ! canLead()) return;
+        byHand = false;
+        moveIn = 0;
         if (sinceKick < (int64_t) (0.7 * samplesPerSixteenth)) return;   // a real kick has just been answered
         // What the ear corrected in the last chord says nothing about this one.
         if (const int half = m.bar * 2 + (h.at < (float) m.slots * 0.5f - 0.5f ? 0 : 1); half != correctedHalf) { correctedHalf = half; corrected = {}; halfFor = 0; agree = 0; }
@@ -511,16 +626,22 @@ private:
         releaseNotes (offset);
         voice.stop();
         current = -1;
+        pending = 0;
+        byHand = false;
         moment = {};
         moment.rest = true;
         sounding = -1;
     }
 
     struct Start { int note; float velocity; int offset; bool slide; } queue[8] {};
+    Shelf shelf;
+    Rng rng;
     BassVoice voice;
     Moment moment;
     Chord corrected, candidate;
-    int pending = 0, current = -1, previous = -1, correctedHalf = -1, agree = 0, pendingKick = -1, sinceKick = 1 << 30;
+    int pending = 0, current = -1, correctedHalf = -1, agree = 0, pendingKick = -1, sinceKick = 1 << 30;
+    int64_t keysFor = 0, moveIn = 0;
+    bool byHand = false;   // the note sounding is one of yours
     int64_t left = 0, halfFor = 0, sinceNote = 0;
     float kickVelocity = 0;
     bool down[128] {};

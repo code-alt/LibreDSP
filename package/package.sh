@@ -24,6 +24,7 @@ cp LICENSE "$stage/LICENSE.txt"
 # Everything below ends up inside the plugins, and asks for its notice to travel with them.
 to=$stage/Licenses
 sed '/\*\//q' third_party/pffft/pffft.c > "$to/PFFFT.txt"
+cp assets/sounds/CREDITS.md "$to/Sounds.txt"
 cp assets/fonts/YoungSerif-OFL.txt "$to/Young Serif.txt"
 cp assets/fonts/IBMPlexSansCondensed-OFL.txt "$to/IBM Plex Sans Condensed.txt"
 cp "$3/LICENSE.md" "$to/JUCE.txt"

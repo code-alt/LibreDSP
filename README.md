@@ -1,6 +1,6 @@
 # LibreDSP
 
-Ten VST3 plugins for Windows and macOS: six effects, a harmonizer, two players that listen to your song, and a chord instrument. Each one opens on a setting you could use on any track, and gets strange when you push it.
+Ten VST3 plugins for Windows and macOS: six effects, a vocal harmonizer, a drummer and a bass player that listen to your song, and a chord instrument. Each one opens on a setting you could use on any track, and gets strange when you push it.
 
 **[Download the latest release](https://github.com/code-alt/LibreDSP/releases/latest)**, unzip it and follow `INSTALL.txt`.
 
@@ -25,7 +25,13 @@ Suede reports about 43 ms of latency at 48 kHz. Its Low Latency switch brings th
 
 ## Racket and Prowl
 
-Put either one on the master, or on a bus that carries the rest of the song. They play on top of what they hear. You can also put them on a track of their own and feed the song to their sidechain. With Prowl after Racket on the same channel, the bass hears the drums and plays with the kick.
+Both are instruments. Put each on a track of its own and send your song to its sidechain, and it plays along with what it hears.
+
+- **Ableton Live:** drop it on a MIDI track. In its [sidechain section](https://help.ableton.com/hc/en-us/articles/209775325-Sidechaining-a-third-party-plug-in), switch Sidechain on and pick the track or group with the rest of the song under Audio From.
+- **FL Studio:** add it to the channel rack. In the plugin's [wrapper settings](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/plugins/wrapper.htm), open Processing, right-click the input number under Connections, and pick the mixer track that carries the song.
+- **Either one, without routing:** drop a bounce of the song on the window.
+- Don't feed it a master that it plays into itself, or it will follow its own part. A group with everything else in it works best.
+- To have Prowl play with Racket, put Racket in the group Prowl hears.
 
 They work out the key, chords, energy, style and sections from the audio.
 
@@ -33,15 +39,24 @@ They work out the key, chords, energy, style and sections from the audio.
 - After that they know the song, so fills and crashes land where the sections really change. The song is saved with your project.
 - To skip the first listen, drop a bounce of the song on the window. It has to start on bar one at the project's tempo.
 - Jam plays along while the project is stopped. Your first note is beat one, at the project's tempo.
+- With no song at all, Racket makes up a beat with verses and choruses in the style you pick. Prowl follows chords sent to it as notes, or stays in the key you pick.
+- Your own keys and pads play the built-in sounds too: Racket's at any time, Prowl's while the project is stopped.
 - Take gives you another version of the same part. Style and Key override the guesses.
 - Drag section and Drag whole song put the part into your project as MIDI. Forget starts over.
+- Once its part is in your project as MIDI, switch Auto off. Then it plays only the notes it is sent, and you can keep the MIDI on the same track.
+
+## Swoon
+
+- Arps and pulses follow the project's beat, or start with your first note when it is stopped. Gate sets how long each step lasts. With Bass on, the root rings underneath instead of joining the arp.
+- Latch holds the chord after you let go, until you play the next one.
+- Drag last phrase hands over only the last thing you played, back to where your hands left the keys for about two seconds. Drag everything goes back to the last time you stopped for four bars.
 
 ## Notes in and out
 
 Racket, Prowl and Swoon send out every note they play. Set the sound to Notes only to hear just your own instrument.
 
 - **Any DAW:** drag the MIDI out of the window.
-- **Ableton Live:** on a MIDI track with your instrument, set MIDI From to the track holding the plugin, choose the plugin in the menu below, and set Monitor to In. Ableton [describes this](https://help.ableton.com/hc/en-us/articles/209070189-Accessing-the-MIDI-output-of-a-VST-plug-in) for plugins on MIDI tracks. If an effect on an audio track or the master isn't offered there, drag the MIDI instead.
+- **Ableton Live:** on a MIDI track with your instrument, set MIDI From to the track holding the plugin, choose the plugin in the menu below it, and set Monitor to In. Ableton [describes this](https://help.ableton.com/hc/en-us/articles/209070189-Accessing-the-MIDI-output-of-a-VST-plug-in).
 - **FL Studio:** in the plugin's wrapper settings, set the MIDI output port to a number, and give your instrument the same MIDI input port.
 
 Notes go into Lilt (with Play the notes chosen) and Prowl the same way in reverse. Prowl's In menu says whether they are chords to follow or a kick to play with. Racket's notes follow the General MIDI drum map on channel 10.
@@ -83,7 +98,7 @@ lab host <file.vst3>   load any finished VST3 and time it the same way
 
 ## Adding a plugin
 
-Copy the smallest one, `plugins/zinc/zinc.cpp`, or `plugins/swoon/swoon.cpp` for an instrument. A plugin is one file: its settings and presets, `render()` for the sound, and a canvas for the picture. Everything else (dry/wet, bypass, latency, saving, presets, the window) comes from `shared/`. Then add one `ldsp_plugin` line to `CMakeLists.txt`, with `INSTRUMENT`, `NOTES_IN` or `NOTES_OUT` at the end if it needs them.
+Copy the smallest one, `plugins/zinc/zinc.cpp`, or `plugins/swoon/swoon.cpp` for an instrument. A plugin is one file: its settings and presets, `render()` for the sound, and a canvas for the picture. Everything else (dry/wet, bypass, latency, saving, presets, the window) comes from `shared/`. Then add one `ldsp_plugin` line to `CMakeLists.txt`, with `INSTRUMENT`, `NOTES_IN` or `NOTES_OUT` at the end if it needs them, and `SOUNDS` followed by the packs it uses from `assets/sounds`. `tools/sounds.py` builds those packs.
 
 Add new presets at the end of a plugin's list. Projects remember which preset was picked by its position. Wrap settings added after a release in `late()`, so hosts that track automation by position keep pointing at the right ones.
 
@@ -99,4 +114,5 @@ If you share built plugins, include the license and notices, and link to the sou
 
 - [JUCE](https://juce.com) is used under AGPLv3. The VST3 SDK inside it is under the MIT license.
 - PFFFT is under the FFTPACK license, in `third_party/pffft/pffft.c`.
+- The recorded sounds are CC0, except the Rhodes, which is [jRhodes3d](https://github.com/sfzinstruments/jlearman.jRhodes3d) by Jeff Learman under CC BY 4.0. `assets/sounds/CREDITS.md` lists them all.
 - Young Serif and IBM Plex Sans Condensed are under the Open Font License, in `assets/fonts`.

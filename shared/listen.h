@@ -597,6 +597,7 @@ struct Moment
     int bar = 0, slots = 16, beat = 4;
     bool known = false;       // heard before; otherwise what follows is a prediction
     bool rest = false;        // nothing to play along to
+    bool alone = false;       // no song at all: the player makes up a simple form
     BarHeard music;
     float energy = 0.5f, nextEnergy = -1;   // -1: no idea what comes next
     int letter = 0, inSection = 0, toEnd = -1;   // toEnd: bars left in the section counting this one, -1 unknown

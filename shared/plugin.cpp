@@ -109,7 +109,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout (const Inf
 juce::AudioProcessor::BusesProperties Plugin::makeBuses (const Info& i)
 {
     if (i.instrument)
-        return BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    {
+        auto b = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+        return i.sidechain ? b.withInput ("Sidechain", juce::AudioChannelSet::stereo(), false) : b;
+    }
     auto b = BusesProperties()
                  .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                  .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
@@ -135,7 +138,7 @@ bool Plugin::isBusesLayoutSupported (const BusesLayout& l) const
     const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
     const auto mono = juce::AudioChannelSet::mono(), stereo = juce::AudioChannelSet::stereo();
     if (info.instrument)
-        return in.isDisabled() && (out == stereo || out == mono);
+        return (in.isDisabled() || (info.sidechain && (in == stereo || in == mono))) && (out == stereo || out == mono);
     if (! (out == stereo && (in == stereo || in == mono)) && ! (out == mono && in == mono))
         return false;
     if (l.inputBuses.size() > 1)
@@ -177,6 +180,7 @@ void Plugin::send (const juce::MidiMessage& m, int offset)
         auto& count = sounding[m.getChannel() - 1][m.getNoteNumber()];
         if (m.isNoteOn()) count = (uint8_t) std::min (255, count + 1);
         else if (count > 0) --count;
+        else return;
     }
     notesGoingOut.addEvent (m, chunkStart + std::max (0, offset));
 }
@@ -196,7 +200,8 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
 {
     juce::ScopedNoDenormals noDenormals;
 
-    auto in = getBusBuffer (buffer, true, 0);
+    juce::AudioBuffer<float> in;
+    if (! info.instrument) in = getBusBuffer (buffer, true, 0);
     auto out = getBusBuffer (buffer, false, 0);
     if ((in.getNumChannels() == 0 && ! info.instrument) || out.getNumChannels() == 0)
         return;
@@ -204,8 +209,8 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     auto nextNote = midi.cbegin();
 
     juce::AudioBuffer<float> key;
-    if (getBusCount (true) > 1 && getBus (true, 1)->isEnabled())
-        key = getBusBuffer (buffer, true, 1);
+    if (const int side = info.instrument ? 0 : 1; getBusCount (true) > side && getBus (true, side)->isEnabled())
+        key = getBusBuffer (buffer, true, side);
 
     if (auto* head = getPlayHead())
         if (auto pos = head->getPosition())
@@ -267,19 +272,11 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
             {
                 const float* k = key.getReadPointer (std::min (c, key.getNumChannels() - 1), pos);
                 for (int i = 0; i < n; ++i) keyCopy[c][i] = isBad (k[i]) ? 0.0f : k[i];
+                if (info.instrument)
+                    for (int i = 0; i < n; ++i) peak = std::max (peak, std::fabs (keyCopy[c][i]));   // something to listen to is a reason to wake up
             }
             else
                 std::copy_n (wet[c], n, keyCopy[c]);
-        }
-        if (info.notesOut && key.getNumChannels() > 0)
-        {
-            // Some hosts connect the sidechain whether or not anything feeds it. A player must not sit
-            // listening to nothing, so it hears the track until the sidechain makes a sound, and again if it stops for long.
-            float loudest = 0;
-            for (auto& side : keyCopy) for (int i = 0; i < n; ++i) loudest = std::max (loudest, std::fabs (side[i]));
-            sideSilentFor = loudest > 1.0e-4f ? 0 : std::min (sideSilentFor + n, 1.0e9);
-            if (sideSilentFor > 4 * sr)
-                for (int c = 0; c < 2; ++c) std::copy_n (wet[c], n, keyCopy[c]);
         }
         dryL = dry[0]; dryR = dry[1];
         mixL = beside[0]; mixR = beside[1];

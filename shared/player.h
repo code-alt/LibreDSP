@@ -19,7 +19,7 @@ struct Hit
 
 const juce::StringArray& styleNames();              // in the order of enum Style
 juce::StringArray keyChoices();                     // "Key: Listen", then C major to B major, then the minors
-std::vector<Param> playerParams();                  // Style, Take, Jam: each player adds them after its own
+std::vector<Param> playerParams();                  // Style, Take, Jam, Auto: each player adds them after its own
 
 class Player : public Plugin
 {
@@ -37,7 +37,9 @@ public:
     std::vector<Hit> hitsNow (int& bar);            // what it is playing
 
     std::atomic<double> where { -1 };               // bars, -1 when stopped
-    std::atomic<bool> resting { true }, jamming { false };
+    std::atomic<bool> resting { true }, jamming { false }, alone { false };   // alone: nothing to hear and no song known
+    bool automatic() const { return val (shared + 3) > 0.5f; }
+    virtual bool canLead() const { return true; }   // has enough to go on without a song; play() has to check
     std::atomic<int> styleNow { pop };
     double tempo() const { return bpmNow.load(); }
     int style (int guess) const { const int s = (int) val (shared) - 1; return s < 0 ? guess : s; }
@@ -67,6 +69,8 @@ private:
     struct Slot { std::vector<Hit> hits; Moment moment; size_t next = 0; int bar = -1000; };
 
     void planBar (int bar, double from, Memory&);
+    void learnBar (Song&, int index, const BarHeard&) const;
+    Moment aloneAt (int bar, const Song&) const;
     bool tryLock() { return ! latch.test_and_set (std::memory_order_acquire); }
     void lock() { while (! tryLock()) juce::Thread::yield(); }
     void unlock() { latch.clear (std::memory_order_release); }
@@ -80,6 +84,7 @@ private:
     double jamPpq = 0, expected = -1.0e9;
     int64_t quiet = 0, wrongMeter = 0;
     bool wasRunning = false, wasJam = false;
+    std::atomic<bool> heardAny { false };
     int heldStyle = -1;
 
     struct Scan;
@@ -150,7 +155,7 @@ private:
 
     Picker style, sound;
     Bar take;
-    Switch jam;
+    Switch jam, automatic;
     std::vector<std::unique_ptr<Picker>> extras;
     Handle dragSection, dragSong;
     juce::TextButton forget;

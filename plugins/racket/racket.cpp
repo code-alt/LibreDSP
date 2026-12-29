@@ -2,25 +2,25 @@
 // like, plan() writes a drum part for it one bar ahead, and Kit makes the sound.
 // Everything it plays also goes out as notes, for any other drum instrument.
 #include "player.h"
+#include "racket_sounds.h"
+#include "samples.h"
 
 namespace
 {
 using namespace ldsp;
 
-enum { spice, energy, busy, fills, lockIn, swing, loose, kit, firstShared };
-enum Drum { kick = 36, stick = 37, snare = 38, clap = 39, floorTom = 41, closed = 42, pedal = 44, lowTom = 45, open = 46, midTom = 47, crash = 49, highTom = 50, ride = 51, bell = 56, shaker = 70 };
-enum { roomKit, analogKit, dustyKit, ironKit, toyKit, notesOnly };
+enum { spice, energy, busy, fills, lockIn, swing, loose, punch, room, kit, firstShared };
+enum Drum { kick = 36, stick = 37, snare = 38, clap = 39, floorTom = 41, closed = 42, pedal = 44, lowTom = 45, open = 46, midTom = 47, crash = 49, highTom = 50, ride = 51, tambourine = 54, bell = 56, shaker = 70 };
+enum { studioKit, bigKit, jazzKit, brushKit, dustyKit, eightKit, nineKit, trapKit, ironKit, notesOnly };
 
 Info makeInfo()
 {
     Info i;
     i.name = "Racket";
     i.theme = { juce::Colour (0xffe4572e), juce::Colour (0xff1b0f0b), juce::Colour (0xfffff1d6) };
-    i.mixLaw = MixLaw::balance;
-    i.defaultMix = 0.5f;
-    i.tailSeconds = 3;
-    i.sidechain = true;
-    i.notesOut = true;
+    i.tailSeconds = 5;
+    i.instrument = i.sidechain = true;
+    i.notesIn = i.notesOut = true;
     i.canvasHeight = 322;
     i.params = {
         knob ("spice", "Spice", 0, 1, 0.25f, Unit::percent, "Conventional to strange. Ghost notes and rolls first, then odd accents, then beats that trip over themselves."),
@@ -30,7 +30,9 @@ Info makeInfo()
         knob ("lockin", "Lock In", 0, 1, 0.5f, Unit::percent, "How closely the kick follows the rhythm of the song instead of the style's own pattern."),
         knob ("swing", "Swing", 0, 1, 0, Unit::percent, "Pushes every other sixteenth late, on top of what the style does already."),
         knob ("loose", "Loose", 0, 1, 0.3f, Unit::percent, "A machine at zero, a person in the middle, a late night at the top."),
-        offPanel (choice ("kit", "Kit", { "Kit: Room", "Kit: Analog", "Kit: Dusty", "Kit: Iron", "Kit: Toybox", "Notes only" }, 0, "The built-in sounds. Notes go out either way, so you can play any drum instrument with them.")),
+        knob ("punch", "Punch", 0, 1, 0.35f, Unit::percent, "Squashes the kit and mixes that back under it. More weight and more of the room, without losing the hits."),
+        knob ("room", "Room", 0, 1, 0.1f, Unit::percent, "Space around the kit, from a booth to a hall."),
+        offPanel (choice ("kit", "Kit", { "Kit: Studio", "Kit: Big Room", "Kit: Jazz", "Kit: Brushes", "Kit: Dusty", "Kit: 808", "Kit: 909", "Kit: Trap", "Kit: Iron", "Notes only" }, 0, "The built-in sounds. Notes go out either way, for any other drum instrument. Play these from your own keys or pads too.")),
     };
     for (auto& p : playerParams()) i.params.push_back (p);
     auto s = [] (int style) { return (float) (style + 1); };
@@ -38,22 +40,24 @@ Info makeInfo()
         { "Song Drummer", {}, "Everyday" },
         { "Just Keep Time", { { "spice", 0 }, { "busy", .2f }, { "fills", .1f }, { "lockin", .2f }, { "loose", .15f } }, "Everyday" },
         { "Plays The Riff", { { "spice", .2f }, { "busy", .5f }, { "fills", .4f }, { "lockin", 1 }, { "loose", .25f } }, "Everyday" },
-        { "Held Back", { { "energy", -.6f }, { "spice", .15f }, { "busy", .25f }, { "fills", .2f } }, "Everyday" },
-        { "Everything Louder", { { "energy", .7f }, { "spice", .3f }, { "busy", .65f }, { "fills", .75f }, { "loose", .35f } }, "Everyday" },
-        { "Radio Pop", { { "style", s (pop) }, { "kit", analogKit }, { "spice", .15f }, { "busy", .4f }, { "loose", .05f } }, "Styles" },
-        { "Garage Rock", { { "style", s (rock) }, { "spice", .2f }, { "busy", .5f }, { "fills", .55f }, { "loose", .45f }, { "energy", .2f } }, "Styles" },
-        { "Post-Rock Climb", { { "style", s (postRock) }, { "spice", .3f }, { "busy", .55f }, { "fills", .8f }, { "loose", .3f } }, "Styles" },
+        { "Held Back", { { "kit", jazzKit }, { "energy", -.6f }, { "spice", .15f }, { "busy", .25f }, { "fills", .2f }, { "punch", .15f } }, "Everyday" },
+        { "Everything Louder", { { "kit", bigKit }, { "energy", .7f }, { "spice", .3f }, { "busy", .65f }, { "fills", .75f }, { "loose", .35f }, { "punch", .6f } }, "Everyday" },
+        { "Radio Pop", { { "style", s (pop) }, { "kit", nineKit }, { "spice", .15f }, { "busy", .4f }, { "loose", .05f }, { "punch", .5f } }, "Styles" },
+        { "Garage Rock", { { "style", s (rock) }, { "spice", .2f }, { "busy", .5f }, { "fills", .55f }, { "loose", .45f }, { "energy", .2f }, { "punch", .7f }, { "room", .25f } }, "Styles" },
+        { "Post-Rock Climb", { { "style", s (postRock) }, { "kit", bigKit }, { "spice", .3f }, { "busy", .55f }, { "fills", .8f }, { "loose", .3f }, { "room", .3f } }, "Styles" },
         { "Pocket", { { "style", s (rnb) }, { "kit", dustyKit }, { "spice", .35f }, { "busy", .45f }, { "loose", .6f }, { "fills", .3f } }, "Styles" },
-        { "Dusty Loop", { { "style", s (boomBap) }, { "kit", dustyKit }, { "spice", .2f }, { "busy", .35f }, { "loose", .5f }, { "fills", .15f } }, "Styles" },
-        { "Dark Bounce", { { "style", s (trap) }, { "kit", analogKit }, { "spice", .4f }, { "busy", .5f }, { "loose", .05f }, { "fills", .35f } }, "Styles" },
-        { "Four On The Floor", { { "style", s (house) }, { "kit", analogKit }, { "spice", .15f }, { "busy", .55f }, { "loose", .08f }, { "lockin", .2f } }, "Styles" },
-        { "Break Science", { { "style", s (breaks) }, { "kit", dustyKit }, { "spice", .6f }, { "busy", .7f }, { "fills", .6f }, { "loose", .15f } }, "Styles" },
+        { "Night Drive", { { "style", s (rnb) }, { "kit", eightKit }, { "spice", .3f }, { "busy", .4f }, { "loose", .15f }, { "fills", .25f }, { "room", .2f } }, "Styles" },
+        { "Dusty Loop", { { "style", s (boomBap) }, { "kit", dustyKit }, { "spice", .2f }, { "busy", .35f }, { "loose", .5f }, { "fills", .15f }, { "punch", .5f } }, "Styles" },
+        { "Dark Bounce", { { "style", s (trap) }, { "kit", trapKit }, { "spice", .4f }, { "busy", .5f }, { "loose", .05f }, { "fills", .35f } }, "Styles" },
+        { "Cloud Trap", { { "style", s (trap) }, { "kit", eightKit }, { "spice", .55f }, { "busy", .35f }, { "loose", .1f }, { "fills", .3f }, { "room", .45f }, { "energy", -.2f } }, "Styles" },
+        { "Four On The Floor", { { "style", s (house) }, { "kit", nineKit }, { "spice", .15f }, { "busy", .55f }, { "loose", .08f }, { "lockin", .2f }, { "punch", .5f } }, "Styles" },
+        { "Break Science", { { "style", s (breaks) }, { "kit", dustyKit }, { "spice", .6f }, { "busy", .7f }, { "fills", .6f }, { "loose", .15f }, { "punch", .7f } }, "Styles" },
         { "Ghost Notes", { { "style", s (funk) }, { "spice", .5f }, { "busy", .65f }, { "loose", .35f }, { "lockin", .6f } }, "Styles" },
-        { "Slow Burn", { { "style", s (slowBurn) }, { "spice", .2f }, { "busy", .3f }, { "loose", .55f }, { "fills", .3f } }, "Styles" },
+        { "Brushes At Closing", { { "style", s (slowBurn) }, { "kit", brushKit }, { "spice", .2f }, { "busy", .35f }, { "loose", .55f }, { "fills", .3f }, { "punch", .1f }, { "room", .15f } }, "Styles" },
         { "Trips Over Itself", { { "spice", .85f }, { "busy", .5f }, { "fills", .5f }, { "loose", .3f } }, "Strange" },
         { "Broken Machine", { { "kit", ironKit }, { "spice", 1 }, { "busy", .7f }, { "fills", .7f }, { "loose", 0 }, { "lockin", .7f } }, "Strange" },
-        { "End Of The World", { { "style", s (postRock) }, { "kit", ironKit }, { "spice", .55f }, { "busy", .5f }, { "fills", 1 }, { "energy", .5f }, { "loose", .2f } }, "Strange" },
-        { "Wind-Up Toy", { { "kit", toyKit }, { "spice", .65f }, { "busy", .75f }, { "fills", .5f }, { "loose", .1f } }, "Strange" },
+        { "End Of The World", { { "style", s (postRock) }, { "kit", ironKit }, { "spice", .55f }, { "busy", .5f }, { "fills", 1 }, { "energy", .5f }, { "loose", .2f }, { "room", .7f } }, "Strange" },
+        { "Hat Scientist", { { "style", s (trap) }, { "kit", trapKit }, { "spice", .9f }, { "busy", .8f }, { "fills", .6f }, { "loose", .05f } }, "Strange" },
         { "Seasick", { { "kit", dustyKit }, { "spice", .7f }, { "busy", .4f }, { "loose", 1 }, { "swing", .6f }, { "fills", .3f } }, "Strange" },
     };
     return i;
@@ -102,238 +106,50 @@ const char* const sixKick[3] { "9-----------", "9---------7-", "9---7-----8-" };
 const char* const sixSnare[3] { "------6-----", "------9-----", "------9-----" };
 
 //==============================================================================
-// Drums from oscillators and noise. No samples.
-struct Sound
-{
-    float hz, sweep, sweepMs, ring;                 // tone: pitch, how far above it starts, how fast it falls, decay in ms
-    float tone, second, ratio;                      // level, level and pitch ratio of a second tone
-    float hiss, hissHz, hissQ, hissRing;            // noise band; negative q: everything above
-    float metal, metalHz, metalRing;
-    float click, drive, pan;
-    int bursts, choke;
-};
-
-const Sound silence {};
-
-Sound soundFor (int kitIndex, int note)
-{
-    switch (kitIndex)
-    {
-        case roomKit: switch (note)
-        {
-            case kick:     return { 52, 2.6f, 14, 210, 1.05f, .25f, 1.58f, .10f, 3200, .8f, 14, 0, 0, 0, .30f, 1.3f, 0, 1, 0 };
-            case snare:    return { 186, .5f, 9, 120, .52f, .34f, 1.72f, .58f, 2900, -.8f, 150, 0, 0, 0, .25f, 1.3f, .04f, 1, 0 };
-            case stick:    return { 420, .3f, 5, 40, .40f, .45f, 2.6f, .14f, 3800, 1.2f, 22, 0, 0, 0, .40f, 1, .1f, 1, 0 };
-            case clap:     return { 0, 0, 0, 0, 0, 0, 0, .85f, 1500, 1.3f, 130, 0, 0, 0, 0, 1.2f, .05f, 3, 0 };
-            case closed:   return { 0, 0, 0, 0, 0, 0, 0, .10f, 9000, -1, 26, .20f, 7600, 42, .05f, 1, .28f, 1, 1 };
-            case pedal:    return { 0, 0, 0, 0, 0, 0, 0, .08f, 8000, -1, 22, .15f, 6800, 34, 0, 1, .28f, 1, 1 };
-            case open:     return { 0, 0, 0, 0, 0, 0, 0, .10f, 8500, -1, 240, .20f, 7000, 330, .05f, 1, .28f, 1, 1 };
-            case ride:     return { 0, 0, 0, 0, 0, 0, 0, .05f, 7500, -1, 260, .11f, 5200, 700, .22f, 1, -.32f, 1, 0 };
-            case crash:    return { 0, 0, 0, 0, 0, 0, 0, .24f, 5200, -1, 900, .22f, 4600, 1300, 0, 1.1f, -.25f, 1, 0 };
-            case highTom:  return { 178, .5f, 28, 260, .85f, .22f, 1.6f, .06f, 2500, .8f, 24, 0, 0, 0, .16f, 1.2f, .2f, 1, 0 };
-            case midTom:   return { 134, .5f, 32, 300, .90f, .22f, 1.6f, .06f, 2200, .8f, 26, 0, 0, 0, .16f, 1.2f, 0, 1, 0 };
-            case lowTom:   return { 104, .5f, 36, 340, .95f, .20f, 1.6f, .06f, 2000, .8f, 28, 0, 0, 0, .16f, 1.2f, -.15f, 1, 0 };
-            case floorTom: return { 78, .5f, 40, 420, 1.0f, .20f, 1.6f, .06f, 1800, .8f, 30, 0, 0, 0, .16f, 1.2f, -.3f, 1, 0 };
-            case bell:     return { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, .22f, 3400, 420, .2f, 1, -.32f, 1, 0 };
-            case shaker:   return { 0, 0, 0, 0, 0, 0, 0, .15f, 7000, 1.2f, 46, 0, 0, 0, 0, 1, .4f, 1, 0 };
-        } break;
-        case analogKit: switch (note)
-        {
-            case kick:     return { 46, 2.2f, 18, 520, 1.05f, 0, 1, .02f, 2500, .8f, 6, 0, 0, 0, .22f, 1.35f, 0, 1, 0 };
-            case snare:    return { 182, .2f, 8, 110, .50f, .40f, 1.82f, .50f, 3600, -.9f, 170, 0, 0, 0, .12f, 1.1f, 0, 1, 0 };
-            case stick:    return { 455, 0, 1, 26, .45f, .55f, 3.7f, 0, 0, 1, 1, 0, 0, 0, .3f, 1.4f, .1f, 1, 0 };
-            case clap:     return { 0, 0, 0, 0, 0, 0, 0, 1.0f, 1150, 1.7f, 190, 0, 0, 0, 0, 1.3f, 0, 4, 0 };
-            case closed:   return { 0, 0, 0, 0, 0, 0, 0, .02f, 9000, -1, 30, .26f, 8600, 48, 0, 1, .15f, 1, 1 };
-            case pedal:    return { 0, 0, 0, 0, 0, 0, 0, .02f, 9000, -1, 24, .22f, 8600, 36, 0, 1, .15f, 1, 1 };
-            case open:     return { 0, 0, 0, 0, 0, 0, 0, .02f, 9000, -1, 200, .25f, 8200, 340, 0, 1, .15f, 1, 1 };
-            case ride:     return { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, .15f, 6000, 520, .1f, 1, -.2f, 1, 0 };
-            case crash:    return { 0, 0, 0, 0, 0, 0, 0, .14f, 6000, -1, 700, .24f, 6200, 1100, 0, 1, -.2f, 1, 0 };
-            case highTom:  return { 196, .35f, 40, 260, .85f, 0, 1, .05f, 1500, .8f, 60, 0, 0, 0, .05f, 1.2f, .25f, 1, 0 };
-            case midTom:   return { 144, .35f, 45, 310, .9f, 0, 1, .05f, 1200, .8f, 70, 0, 0, 0, .05f, 1.2f, 0, 1, 0 };
-            case lowTom:   return { 108, .35f, 50, 360, .95f, 0, 1, .05f, 1000, .8f, 80, 0, 0, 0, .05f, 1.2f, -.15f, 1, 0 };
-            case floorTom: return { 78, .35f, 55, 440, 1.0f, 0, 1, .05f, 900, .8f, 90, 0, 0, 0, .05f, 1.2f, -.3f, 1, 0 };
-            case bell:     return { 540, 0, 1, 190, .30f, .30f, 1.48f, 0, 0, 1, 1, 0, 0, 0, .1f, 2.2f, .2f, 1, 0 };
-            case shaker:   return { 0, 0, 0, 0, 0, 0, 0, .16f, 6200, 1.4f, 34, 0, 0, 0, 0, 1, .35f, 1, 0 };
-        } break;
-        case dustyKit:
-        {
-            auto s = soundFor (note == clap ? analogKit : roomKit, note);
-            s.drive *= 1.7f;
-            s.hz *= note == kick ? 1.12f : 0.94f;
-            s.ring *= 0.75f; s.hissRing *= 0.8f; s.metalRing *= 0.8f;
-            s.metalHz *= 0.7f;
-            return s;
-        }
-        case ironKit: switch (note)
-        {
-            case kick:     return { 44, 4.5f, 22, 300, 1.05f, .16f, 2.41f, .16f, 1800, .7f, 40, .05f, 900, 60, .4f, 3.0f, 0, 1, 0 };
-            case snare:    return { 148, 1.2f, 14, 130, .5f, .4f, 2.77f, .75f, 1900, -.6f, 210, .16f, 2600, 170, .3f, 2.6f, 0, 2, 0 };
-            case stick:    return { 870, .5f, 6, 70, .3f, .35f, 1.43f, .1f, 3000, 2, 20, .1f, 3800, 90, .4f, 2, .2f, 1, 0 };
-            case clap:     return { 0, 0, 0, 0, 0, 0, 0, .9f, 900, .9f, 230, .1f, 2400, 160, 0, 2.6f, 0, 5, 0 };
-            case closed:   return { 0, 0, 0, 0, 0, 0, 0, .10f, 6500, 2, 24, .22f, 5200, 36, .1f, 2, .25f, 1, 1 };
-            case pedal:    return { 0, 0, 0, 0, 0, 0, 0, .08f, 5000, 2, 20, .18f, 4200, 30, .1f, 2, .25f, 1, 1 };
-            case open:     return { 0, 0, 0, 0, 0, 0, 0, .14f, 5500, 1, 260, .20f, 4600, 380, .05f, 2, .25f, 1, 1 };
-            case ride:     return { 310, 0, 1, 380, .08f, .1f, 2.76f, .04f, 6000, -1, 200, .13f, 3400, 640, .2f, 1.6f, -.3f, 1, 0 };
-            case crash:    return { 0, 0, 0, 0, 0, 0, 0, .30f, 3000, -.7f, 1200, .22f, 2900, 1700, 0, 2.2f, -.2f, 1, 0 };
-            case bell:     return { 392, 0, 1, 520, .25f, .25f, 2.756f, 0, 0, 1, 1, .1f, 2600, 300, .2f, 1.8f, .3f, 1, 0 };
-            case shaker:   return { 0, 0, 0, 0, 0, 0, 0, .16f, 3600, 3, 60, 0, 0, 0, 0, 1.5f, .4f, 2, 0 };
-            default:       { auto s = soundFor (roomKit, note); s.drive = 3.0f; s.sweep = 1.4f; s.metal = .06f; s.metalHz = 1500; s.metalRing = 160; return s; }
-        } break;
-        case toyKit: switch (note)
-        {
-            case kick:     return { 96, 1.6f, 12, 90, .95f, .2f, 2.1f, 0, 0, 1, 1, 0, 0, 0, .3f, 1.2f, 0, 1, 0 };
-            case snare:    return { 520, .3f, 6, 60, .4f, .3f, 1.5f, .35f, 5200, 1.4f, 60, 0, 0, 0, .2f, 1.1f, .05f, 1, 0 };
-            case stick:    return { 1250, .1f, 3, 30, .45f, .2f, 2.7f, 0, 0, 1, 1, 0, 0, 0, .3f, 1, .2f, 1, 0 };
-            case clap:     return { 880, .8f, 8, 40, .4f, .3f, 1.33f, .3f, 3000, 2, 50, 0, 0, 0, 0, 1, -.1f, 2, 0 };
-            case closed:   return { 3700, .1f, 3, 16, .14f, .12f, 1.73f, .08f, 9500, 2, 14, 0, 0, 0, .1f, 1, .3f, 1, 1 };
-            case pedal:    return { 2900, .1f, 3, 16, .14f, .1f, 1.73f, .06f, 9000, 2, 12, 0, 0, 0, .1f, 1, .3f, 1, 1 };
-            case open:     return { 3700, .05f, 3, 130, .13f, .12f, 1.73f, .06f, 9500, 2, 110, 0, 0, 0, .1f, 1, .3f, 1, 1 };
-            case ride:     return { 1568, 0, 1, 300, .16f, .1f, 2.756f, 0, 0, 1, 1, 0, 0, 0, .1f, 1, -.3f, 1, 0 };
-            case crash:    return { 2093, 0, 1, 900, .14f, .14f, 1.414f, .06f, 8000, -1, 500, .06f, 6500, 800, 0, 1, -.3f, 1, 0 };
-            case highTom:  return { 523, .2f, 12, 130, .5f, .15f, 2.7f, 0, 0, 1, 1, 0, 0, 0, .2f, 1, .3f, 1, 0 };
-            case midTom:   return { 392, .2f, 12, 150, .55f, .15f, 2.7f, 0, 0, 1, 1, 0, 0, 0, .2f, 1, .1f, 1, 0 };
-            case lowTom:   return { 294, .2f, 12, 170, .6f, .15f, 2.7f, 0, 0, 1, 1, 0, 0, 0, .2f, 1, -.1f, 1, 0 };
-            case floorTom: return { 220, .2f, 12, 200, .65f, .15f, 2.7f, 0, 0, 1, 1, 0, 0, 0, .2f, 1, -.3f, 1, 0 };
-            case bell:     return { 2637, 0, 1, 500, .2f, .1f, 2.756f, 0, 0, 1, 1, 0, 0, 0, .05f, 1, .4f, 1, 0 };
-            case shaker:   return { 0, 0, 0, 0, 0, 0, 0, .16f, 8000, 3, 26, 0, 0, 0, 0, 1, .4f, 1, 0 };
-        } break;
-    }
-    return silence;
-}
-
 struct DrumVoice
 {
-    Sound s {};
-    bool on = false;
+    Playback sound;
     int note = 0, age = 0;
-    float vel = 0, p1 = 0, p2 = 0, bend = 1, bendFall = 0, a1 = 0, f1 = 0, aHiss = 0, fHiss = 0, aMetal = 0, fMetal = 0, aClick = 0, stop = 1, stopFall = 1, left = 1, right = 1;
-    float metalPhase[6] {};
-    Svf hissBand, metalBand;
-    OnePole soft;
-    int burst = 0, burstGap = 0;
-    float gHiss = 0, kHiss = 1, gMetal = 0, bright = 1;
+    float level = 0, stop = 1, stopFall = 1;
 
-    static float fall (float ms, double sr) { return ms <= 0 ? 0.0f : std::exp (-2.3f / (0.001f * ms * (float) sr)); }   // to a tenth in this long
+    void fadeOut (float ms, double sr) { stopFall = std::min (stopFall, std::exp (-4600.0f / (ms * (float) sr))); }
 
-    void hit (const Sound& sound, int which, float velocity, double sr, Rng& rng)
+    void add (float* l, float* r, int n, double step)
     {
-        *this = {};
-        s = sound; note = which; vel = velocity; on = true;
-        // Played harder, a drum is brighter and rings a little longer, not just louder.
-        const float loud = std::pow (velocity, 1.5f), vary = 1 + 0.03f * rng.bi();
-        s.hz *= 1 + 0.004f * rng.bi();
-        bend = 1 + s.sweep * (0.5f + 0.5f * velocity);
-        bendFall = fall (s.sweepMs * 2.3f, sr);
-        a1 = loud; f1 = fall (s.ring * (0.8f + 0.25f * velocity), sr);
-        aHiss = loud * vary; fHiss = fall (s.hissRing * (0.75f + 0.3f * velocity), sr);
-        aMetal = loud * vary; fMetal = fall (s.metalRing * (0.75f + 0.3f * velocity), sr);
-        aClick = loud * velocity;
-        burst = s.bursts; burstGap = (int) (0.0105 * sr);
-        gHiss = Svf::coef (std::max (60.0f, s.hissHz * (0.75f + 0.3f * velocity) * vary), sr);
-        kHiss = 1.0f / std::max (0.4f, std::fabs (s.hissQ));
-        gMetal = Svf::coef (std::max (200.0f, s.metalHz), sr);
-        bright = OnePole::coef (3000 + 15000 * velocity, sr);
-        for (auto& p : metalPhase) p = rng.uni();
-        const float angle = (s.pan + 1) * 0.25f * kPi;
-        left = std::cos (angle) * 1.414f; right = std::sin (angle) * 1.414f;
-    }
-
-    void choke (double sr) { stopFall = fall (18, sr); }
-
-    void add (float* l, float* r, int n, double sr, Rng& rng)
-    {
-        static constexpr float ratios[6] { 1, 1.342f, 1.2312f, 1.6532f, 1.9523f, 2.1523f };
-        const float metalHz = 0.045f * s.metalHz + 40;   // squares far below the band leave a dense, clangy top
-        for (int i = 0; i < n; ++i, ++age)
+        for (int i = 0; i < n && sound.on(); ++i)
         {
-            float x = 0;
-            if (s.tone + s.second > 0)
-            {
-                bend = 1 + (bend - 1) * bendFall;
-                const float step = s.hz * bend / (float) sr;
-                p1 += step; p1 -= std::floor (p1);
-                p2 += step * s.ratio; p2 -= std::floor (p2);
-                a1 *= f1;
-                x += a1 * (s.tone * std::sin (kTau * p1) + s.second * a1 / (vel + 0.05f) * std::sin (kTau * p2));
-            }
-            const float noise = rng.bi();
-            if (s.hiss > 0)
-            {
-                if (burst > 1 && age > 0 && age % burstGap == 0) { aHiss = std::pow (vel, 1.5f); --burst; }
-                hissBand.tick (noise, gHiss, kHiss);
-                aHiss *= burst > 1 ? 0.9965f : fHiss;
-                x += s.hiss * aHiss * (s.hissQ < 0 ? hissBand.hp : hissBand.bp * 1.6f);
-            }
-            if (s.metal > 0)
-            {
-                float m = 0;
-                for (int k = 0; k < 6; ++k)
-                {
-                    metalPhase[k] += metalHz * ratios[k] / (float) sr;
-                    metalPhase[k] -= std::floor (metalPhase[k]);
-                    m += metalPhase[k] < 0.5f ? 1.0f : -1.0f;
-                }
-                metalBand.tick (0.5f * m, gMetal, 0.7f);
-                aMetal *= fMetal;
-                x += s.metal * aMetal * (metalBand.hp + 0.6f * metalBand.bp);
-            }
-            if (aClick > 1.0e-4f) { x += s.click * aClick * noise; aClick *= 0.982f; }
-            x = soft.lp (x, bright);
-            if (s.drive > 1.01f) x = x * s.drive / std::sqrt (1 + (s.drive * s.drive - 1) * x * x) / std::sqrt (s.drive);
+            float a, b;
+            sound.next (step, a, b);
             stop *= stopFall;
-            x *= stop;
-            l[i] += x * left;
-            r[i] += x * right;
+            l[i] += a * level * stop;
+            r[i] += b * level * stop;
         }
-        if (stop < 1.0e-4f || std::max ({ s.tone + s.second > 0 ? a1 : 0.0f, s.hiss > 0 ? aHiss : 0.0f, s.metal > 0 ? aMetal : 0.0f, aClick }) < 1.0e-5f) on = false;
+        age += n;
+        if (stop < 1.0e-3f) sound.stop();
     }
 };
 
-// A small room, and for the dusty kit a worn sampler.
-struct Space
+// What a drum pad or a drum clip might send, as one of the sounds a kit has.
+int nearestDrum (int note)
 {
-    Ring line[4], wait;
-    OnePole damp[4];
-    void prepare (double sr) { for (auto& l : line) l.prepare ((int) (0.06 * sr)); wait.prepare ((int) (0.03 * sr)); rate = sr; }
-    void reset() { for (auto& l : line) l.clear(); wait.clear(); for (auto& d : damp) d = {}; hold[0] = hold[1] = 0; heldFor = 0; low[0] = low[1] = {}; }
-    void run (float* l, float* r, int n, float amount, float seconds, bool worn)
+    switch (note)
     {
-        static constexpr float ms[4] { 21.3f, 26.9f, 33.7f, 41.1f };
-        float gain[4];
-        for (int k = 0; k < 4; ++k) gain[k] = std::pow (0.001f, ms[k] * 0.001f / seconds);
-        const float a = OnePole::coef (5200, rate), dull = OnePole::coef (9000, rate);
-        for (int i = 0; i < n; ++i)
-        {
-            if (worn)
-            {
-                // 26 kHz, 12 bits, and a filter on the way out.
-                heldFor += 26040.0 / rate;
-                if (heldFor >= 1) { heldFor -= 1; hold[0] = std::round (l[i] * 2048) / 2048; hold[1] = std::round (r[i] * 2048) / 2048; }
-                l[i] = low[0].lp (hold[0], dull);
-                r[i] = low[1].lp (hold[1], dull);
-            }
-            if (amount > 0)
-            {
-                wait.push (0.5f * (l[i] + r[i]));
-                const float in = wait.at ((int) (0.006 * rate));
-                float o[4], sum = 0;
-                for (int k = 0; k < 4; ++k) { o[k] = damp[k].lp (line[k].at ((int) (0.001f * ms[k] * (float) rate)), a); sum += o[k]; }
-                for (int k = 0; k < 4; ++k) line[k].push (in + gain[k] * (o[k] - 0.5f * sum));
-                l[i] += amount * (o[0] - o[2]);
-                r[i] += amount * (o[1] - o[3]);
-            }
-        }
+        case 35: return kick;
+        case 40: return snare;
+        case 43: return floorTom;
+        case 48: return highTom;
+        case 52: case 55: case 57: return crash;
+        case 53: case 59: return ride;
+        case 69: case 82: return shaker;
+        default: return note;
     }
-    double rate = 48000, heldFor = 0;
-    float hold[2] {};
-    OnePole low[2];
-};
+}
 
 //==============================================================================
 class Racket : public Player
 {
 public:
-    Racket() : Player (makeInfo(), firstShared) {}
+    Racket() : Player (makeInfo(), firstShared), shelf (racket_sounds::getNamedResource, { "studio", "bigroom", "jazz", "brushes", "dusty", "eight", "nine", "trap", "iron" }) {}
     std::unique_ptr<Canvas> createCanvas() override;
     int midiNote (const Hit& h, const Moment&) const override { return h.what; }
     int midiChannel() const override { return 10; }
@@ -341,7 +157,7 @@ public:
     void plan (const Moment& m, std::vector<Hit>& out) const override
     {
         const auto& g = grooves[m.style];
-        const float hot = val (spice), dense = val (busy), follow = val (lockIn), human = val (loose), fillWish = val (fills);
+        const float hot = val (spice), dense = val (busy), follow = m.alone ? 0.0f : val (lockIn), human = val (loose), fillWish = val (fills);
         const float e = clamp01 (m.energy + 0.5f * val (energy));
         const int tier = e < 0.36f ? 0 : e < 0.70f ? 1 : 2, slots = m.slots;
         const bool four = slots % 16 == 0 || (slots > 12 && m.beat == 4), slowTrap = m.style == trap && tempo() < 100;
@@ -474,6 +290,7 @@ public:
             // Ghost notes keep the hands moving between the real ones.
             if (g.hands && tier > 0 && c.back == 0 && c.kick == 0 && s % 4 != 0 && kept (260 + s + (answer ? 40 : 0)) < 0.55f * hot * (0.4f + dense) * (s % 2 == 1 ? 1.0f : 0.5f)) add ((float) s, snare, (0.2f + 0.14f * once (270 + s)) * scale, 0.3f);
             if (tier == 2 && dense > 0.5f && ! g.hands && s % 2 == 0) add ((float) s, shaker, (s % 4 == 2 ? 0.5f : 0.3f) * scale, 0.3f);
+            if (tier == 2 && g.hands && (m.style == pop || m.style == funk || m.style == rock) && kept (280) < 0.25f + 0.5f * dense && s % 4 == 2) add ((float) s, tambourine, 0.5f * scale, 0.5f);   // big choruses like a tambourine
         }
         if (g.top[tier] == ride && tier > 0 && dense > 0.3f)   // the foot keeps the hat going under the ride
             for (int s = m.beat; s < slots; s += 2 * m.beat) add ((float) s, pedal, 0.45f * scale);
@@ -551,8 +368,6 @@ public:
         out.erase (std::remove_if (out.begin() + (long) first, out.end(), [] (auto& h) { return h.velocity <= 0; }), out.end());
     }
 
-    int soundFor() const { return (int) val (kit); }
-
 private:
     template <typename Once, typename Add, typename Clear>
     static void fill (const Moment& m, std::vector<Hit>&, size_t, float from, int tier, float scale, float hot, float dense, bool hands, Once once, Add add, Clear clear)
@@ -610,13 +425,15 @@ private:
         }
     }
 
-    void prepareDsp() override { prepareListening(); space.prepare (sr); }
+    void prepareDsp() override { prepareListening(); shelf.prepare ((int) val (kit)); space.prepare (sr); }
 
     void resetDsp() override
     {
         resetListening();
-        for (auto& v : voices) v.on = false;
+        for (auto& v : voices) v.sound.stop();
         space.reset();
+        squeeze = 0;
+        pending = 0;
         for (auto& o : offs) o.left = -1;
         rng.s = 0x9e3779b9u;
     }
@@ -625,7 +442,6 @@ private:
     {
         std::fill_n (l, n, 0.0f);
         std::fill_n (r, n, 0.0f);
-        pending = 0;
         follow (n);
         for (auto& o : offs)
             if (o.left >= 0)
@@ -633,20 +449,35 @@ private:
                 if (o.left < n) { send (juce::MidiMessage::noteOff (10, o.note), (int) o.left); o.left = -1; }
                 else o.left -= n;
             }
-        const int k = soundFor();
+        const int k = (int) val (kit);
+        const auto* pack = k == notesOnly ? nullptr : shelf.get (k, isNonRealtime());
+        std::stable_sort (queue, queue + pending, [] (auto& a, auto& b) { return a.offset < b.offset; });
         int done = 0;
         for (int i = 0; i <= pending; ++i)
         {
             const int until = i < pending ? std::max (done, queue[i].offset) : n;
-            for (auto& v : voices) if (v.on && until > done) v.add (l + done, r + done, until - done, sr, rng);
+            if (until > done)
+                for (auto& v : voices) if (v.sound.on()) v.add (l + done, r + done, until - done, Pack::kRate / sr);
             done = until;
-            if (i < pending && k != notesOnly) strike (queue[i], k);
+            if (i < pending && pack != nullptr) strike (queue[i], *pack);
         }
-        if (k == notesOnly) return;
-        static constexpr float room[5] { 0.16f, 0.03f, 0.10f, 0.22f, 0.05f }, seconds[5] { 0.38f, 0.2f, 0.3f, 1.1f, 0.25f };
-        space.run (l, r, n, room[k], seconds[k], k == dustyKit);
+        pending = 0;
+
+        // Punch: a hard, quick compressor underneath the untouched kit.
+        const float amount = val (punch), up = Follower::coef (1.5f, sr), down = Follower::coef (110, sr);
         for (int i = 0; i < n; ++i)
-            for (float* x : { l + i, r + i }) *x = *x * 0.8f / std::sqrt (1 + 0.16f * *x * *x);
+        {
+            const float top = std::max (std::fabs (l[i]), std::fabs (r[i]));
+            squeeze += (top > squeeze ? up : down) * (top - squeeze);
+            const float pressed = squeeze > 0.06f ? std::pow (squeeze / 0.06f, -0.82f) : 1.0f;
+            const float gain = (1.0f + amount * 1.7f * pressed) / (1.0f + 0.35f * amount);
+            l[i] *= gain;
+            r[i] *= gain;
+        }
+        const float size = val (room);
+        space.run (l, r, n, 0.75f * size * (0.35f + 0.65f * size), 0.15f + 0.85f * size, 0.25f + 2.2f * size * size, 6500 - 2500 * size);
+        for (int i = 0; i < n; ++i)
+            for (float* x : { l + i, r + i }) *x = *x * 0.8f / std::sqrt (1 + 0.45f * *x * *x);
     }
 
     void play (const Hit& h, int offset, const Moment&, double samplesPerSixteenth) override
@@ -658,24 +489,49 @@ private:
         lit[h.what & 127].store (h.velocity, std::memory_order_relaxed);
     }
 
+    // Drums played by hand or from a clip. They sound right away, and go out like the rest.
+    void noteEvent (const juce::MidiMessage& m, int offset) override
+    {
+        if (! m.isNoteOnOrOff()) return;
+        const int note = nearestDrum (m.getNoteNumber());
+        send (m.isNoteOn() ? juce::MidiMessage::noteOn (10, note, m.getFloatVelocity()) : juce::MidiMessage::noteOff (10, note), offset);
+        if (! m.isNoteOn()) return;
+        if (pending < 32) queue[pending++] = { note, m.getFloatVelocity(), offset };
+        lit[note & 127].store (m.getFloatVelocity(), std::memory_order_relaxed);
+    }
+
     void stopPlaying (int offset) override { for (auto& o : offs) o.left = -1; releaseNotes (offset); }
 
     struct Strike { int note; float velocity; int offset; };
-    void strike (const Strike& s, int k)
+    void strike (const Strike& s, const Pack& pack)
     {
-        const auto sound = ::soundFor (k, s.note);
+        if (! pack.has (s.note)) return;
+        const bool hat = s.note == closed || s.note == pedal || s.note == open;
         DrumVoice* free = &voices[0];
         for (auto& v : voices)
         {
-            if (v.on && sound.choke > 0 && v.s.choke == sound.choke) v.choke (sr);
-            if (! v.on) { if (free->on) free = &v; }
-            else if (free->on && v.age > free->age) free = &v;
+            if (! v.sound.on()) { if (free->sound.on()) free = &v; continue; }
+            if (hat && (v.note == open || v.note == closed || v.note == pedal)) v.fadeOut (v.note == open ? 26.0f : 45.0f, sr);
+            else if (v.note == s.note && s.note != crash && s.note != ride) v.fadeOut (s.note == kick ? 18.0f : 90.0f, sr);   // the same skin, hit again
+            if (free->sound.on() && v.age > free->age) free = &v;
         }
-        free->hit (sound, s.note, s.velocity, sr, rng);
+        // Never the same recording twice in a row.
+        const auto any = rng.next() >> 8;
+        const auto* take = &pack.pick (s.note, s.velocity, any);
+        if (take == last[s.note & 127]) take = &pack.pick (s.note, s.velocity, any + 1);
+        last[s.note & 127] = take;
+        auto& v = *free;
+        v = {};
+        v.note = s.note;
+        v.level = 0.9f * std::pow (s.velocity, 1.6f);
+        v.sound.start (pack, *take);
     }
 
     DrumVoice voices[28];
-    Space space;
+    Shelf shelf;
+    Room space;
+    float squeeze = 0;
+    const Take* last[128] {};
     Rng rng;
     Strike queue[32] {};
     int pending = 0;
@@ -693,7 +549,7 @@ struct RacketCanvas : PlayerCanvas
     void paintPart (juce::Graphics& g, juce::Rectangle<float> area, const std::vector<Hit>& hits, const Moment& m, double playhead) override
     {
         struct Lane { const char* name; std::initializer_list<int> notes; };
-        static const Lane lanes[] { { "Cymbals", { crash, ride, bell } }, { "Hats", { closed, open, pedal, shaker } }, { "Toms", { highTom, midTom, lowTom, floorTom } }, { "Snare", { snare, clap, stick } }, { "Kick", { kick } } };
+        static const Lane lanes[] { { "Cymbals", { crash, ride, bell } }, { "Hats", { closed, open, pedal, shaker, tambourine } }, { "Toms", { highTom, midTom, lowTom, floorTom } }, { "Snare", { snare, clap, stick } }, { "Kick", { kick } } };
         const auto& t = plugin.info.theme;
         const float high = area.getHeight() / 5, left = area.getX() + 66, step = (area.getRight() - left) / (float) m.slots;
         g.setFont (sans (15.0f));

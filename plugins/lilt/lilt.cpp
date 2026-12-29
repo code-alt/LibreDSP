@@ -43,11 +43,7 @@ Info makeInfo()
         offPanel (sticky (toggle ("low", "Low Latency", false, "Half the delay, for singing live. Loses you below about D3."))),
     };
     i.presets = {
-        { "Two Above", {}, "Everyday" },
-        { "Third Above", { { "part2", 0 }, { "mix", .4f } }, "Everyday" },
-        { "Third Below", { { "part1", 7 }, { "part2", 0 }, { "mix", .4f } }, "Everyday" },
-        { "Wide Double", { { "part1", 8 }, { "part2", 0 }, { "crowd", 2 }, { "human", .75f }, { "spread", 1 }, { "mix", .4f } }, "Everyday" },
-        { "Octave Under", { { "part1", 3 }, { "part2", 0 }, { "natural", .5f }, { "spread", 0 }, { "mix", .35f } }, "Everyday" },
+        { "Lead And Two", {}, "Vocals" },
         { "Play The Chords", { { "playby", 1 }, { "human", .25f }, { "follow", .4f } }, "Vocals" },
         { "R&B Stack", { { "part1", 9 }, { "part2", 11 }, { "part3", 7 }, { "crowd", 2 }, { "human", .5f }, { "follow", .85f }, { "spread", .8f } }, "Vocals" },
         { "Four Part", { { "part1", 9 }, { "part2", 11 }, { "part3", 3 }, { "part4", 6 }, { "natural", .55f }, { "human", .35f } }, "Vocals" },

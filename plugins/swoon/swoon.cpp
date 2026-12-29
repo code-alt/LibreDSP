@@ -2,18 +2,20 @@
 // the key, moves between chords the way a pianist would, and can strum or pulse them.
 // Has sounds of its own, and sends the notes on to any other instrument.
 #include "player.h"
+#include "samples.h"
+#include "swoon_sounds.h"
 
 namespace
 {
 using namespace ldsp;
 
-enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, root, scale, sound, motion, rate, shape, bassNote };
-enum { keys, pad, organ, glass, reed, choir, notesOnly };
-enum { together, strumDown, arpUp, arpDown, arpWander, pulse, offbeats };
+enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, space, root, scale, sound, motion, rate, octaves, hold, swing, latch, shape, bassNote };
+enum { rhodes, grand, felt, fm, guitar, vibes, strings, organ, pad, pluck, notesOnly };   // up to strings: recordings
+enum { together, strumDown, arpUp, arpDown, arpUpDown, arpOutside, arpThumb, arpWander, pulse, offbeats };
 constexpr int kMost = 12, kLowKeys = 24, kLowCount = 9;   // C1 to G#1 change the chord instead of playing one
 
 const int scales[7][7] { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 } };
-const double rates[6] { 1, 0.5, 1.0 / 3, 0.25, 1.0 / 6, 0.125 };
+const double rates[10] { 2, 1, 2.0 / 3, 0.75, 0.5, 1.0 / 3, 0.375, 0.25, 1.0 / 6, 0.125 };
 const char* const shapeNames[10] { "Auto", "Major", "Minor", "Sus", "Dim", "Aug", "6", "7", "Maj7", "9" };
 
 Info makeInfo()
@@ -22,9 +24,9 @@ Info makeInfo()
     i.name = "Swoon";
     i.theme = { juce::Colour (0xff5b2333), juce::Colour (0xfff7e7ce), juce::Colour (0xffff8c61) };
     i.instrument = true;
-    i.tailSeconds = 4;
+    i.tailSeconds = 8;
     i.notesIn = i.notesOut = true;
-    i.canvasHeight = 300;
+    i.canvasHeight = 334;
     juce::StringArray roots;
     for (int r = 0; r < 12; ++r) roots.add ("Key: " + juce::String (noteName (r)));
     i.params = {
@@ -37,31 +39,45 @@ Info makeInfo()
         knob ("ring", "Ring", 0.03f, 6, 0.6f, Unit::seconds, "How long chords ring after you let go.", 0.8f),
         knob ("tone", "Tone", 0, 1, 0.5f, Unit::percent, "Dark to bright."),
         knob ("wobble", "Wobble", 0, 1, 0.3f, Unit::percent, "Chorus first, then a tape machine that needs repair."),
+        knob ("space", "Space", 0, 1, 0.22f, Unit::percent, "A small room, then a hall, then somewhere with no walls."),
         offPanel (noDice (choice ("root", "Key", roots, 0, "The key you are in."))),
         offPanel (noDice (choice ("scale", "Scale", { "Major", "Minor", "Dorian", "Mixolydian", "Lydian", "Phrygian", "Harmonic Minor" }, 0, "Notes outside the scale still work. They borrow a chord from somewhere close by."))),
-        offPanel (choice ("sound", "Sound", { "Sound: Keys", "Sound: Pad", "Sound: Organ", "Sound: Glass", "Sound: Reed", "Sound: Choir", "Notes only" }, 0, "The built-in sounds. Notes go out either way, so you can play any instrument with them.")),
-        offPanel (choice ("motion", "Play", { "Together", "Strum down", "Arp up", "Arp down", "Arp wander", "Pulse", "Off-beats" }, 0, "What the chord does while you hold the key.")),
-        offPanel (choice ("rate", "Rate", { "1/4", "1/8", "1/8 triplet", "1/16", "1/16 triplet", "1/32" }, 1, "Speed of arps and pulses.")),
+        offPanel (choice ("sound", "Sound", { "Sound: Rhodes", "Sound: Grand", "Sound: Felt", "Sound: FM Piano", "Sound: Guitar", "Sound: Vibes", "Sound: Strings", "Sound: Organ", "Sound: Pad", "Sound: Pluck", "Notes only" }, 0, "The built-in sounds. Notes go out either way, so you can play any instrument with them.")),
+        offPanel (choice ("motion", "Play", { "Together", "Strum down", "Arp: Up", "Arp: Down", "Arp: Up and down", "Arp: Outside in", "Arp: Thumb", "Arp: Wander", "Pulse", "Off-beats" }, 0, "What the chord does while you hold the key. With Bass on, arps leave the root ringing underneath.")),
+        offPanel (choice ("rate", "Rate", { "1/2", "1/4", "1/4 triplet", "1/8 dotted", "1/8", "1/8 triplet", "1/16 dotted", "1/16", "1/16 triplet", "1/32" }, 4, "Speed of arps and pulses, on the project's beat.")),
+        offPanel (choice ("octaves", "Octaves", { "1 octave", "2 octaves", "3 octaves" }, 0, "How far up an arp climbs before it starts over.")),
+        offPanel (knob ("gate", "Gate", 0.1f, 1.6f, 0.7f, Unit::percent, "How long each step of an arp or pulse lasts. Past 100% the notes run into each other.")),
+        offPanel (knob ("swing", "Swing", 0, 1, 0, Unit::percent, "Pushes every other step late.")),
+        offPanel (sticky (toggle ("latch", "Latch", false, "Keeps the chord going after you let go, until you play the next one."))),
         offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, 10), 0, "Force a kind of chord. The lowest keys, C1 to G#1, do the same while you hold them."))),
         offPanel (toggle ("bass", "Bass", true, "Adds the root down low.")),
     };
     i.presets = {
-        { "First Kiss", {}, "Everyday" },
-        { "Plain Chords", { { "colour", 0 }, { "open", .1f }, { "wobble", .1f }, { "strum", 0 } }, "Everyday" },
-        { "Soft Focus", { { "sound", pad }, { "colour", .5f }, { "open", .6f }, { "soft", .55f }, { "ring", 2.2f }, { "tone", .35f }, { "wobble", .45f } }, "Everyday" },
-        { "Sunday Organ", { { "sound", organ }, { "colour", .3f }, { "open", .4f }, { "ring", .1f }, { "tone", .45f }, { "wobble", .5f }, { "strum", 0 } }, "Everyday" },
-        { "2 AM", { { "colour", .75f }, { "open", .5f }, { "strum", 22 }, { "tone", .3f }, { "wobble", .55f }, { "ring", 1 }, { "scale", 1 } }, "Styles" },
+        { "Rhodes Chords", {}, "Everyday" },
+        { "Plain Piano", { { "sound", grand }, { "colour", 0 }, { "open", .15f }, { "wobble", 0 }, { "strum", 0 }, { "space", .12f } }, "Everyday" },
+        { "Soft Felt", { { "sound", felt }, { "colour", .3f }, { "open", .5f }, { "strum", 14 }, { "wobble", .1f }, { "space", .35f }, { "ring", .9f } }, "Everyday" },
+        { "Warm Pad", { { "sound", pad }, { "colour", .4f }, { "open", .6f }, { "soft", .45f }, { "ring", 1.8f }, { "tone", .35f }, { "space", .4f } }, "Everyday" },
+        { "Strings Behind", { { "sound", strings }, { "colour", .25f }, { "open", .7f }, { "soft", .35f }, { "ring", .9f }, { "wobble", 0 }, { "strum", 0 }, { "space", .35f } }, "Everyday" },
+        { "Acoustic Strum", { { "sound", guitar }, { "colour", .1f }, { "open", .5f }, { "strum", 26 }, { "wobble", 0 }, { "ring", .5f }, { "space", .12f } }, "Everyday" },
         { "Neo Soul Rolls", { { "colour", .8f }, { "strange", .2f }, { "strum", 48 }, { "open", .35f }, { "tone", .45f }, { "scale", 2 } }, "Styles" },
-        { "Trance Gate", { { "sound", pad }, { "motion", pulse }, { "rate", 3 }, { "colour", .25f }, { "open", .5f }, { "tone", .7f }, { "ring", .12f }, { "scale", 1 } }, "Styles" },
-        { "House Stabs", { { "sound", reed }, { "motion", offbeats }, { "rate", 1 }, { "colour", .6f }, { "tone", .6f }, { "ring", .12f }, { "strum", 0 }, { "bass", 0 }, { "scale", 1 } }, "Styles" },
-        { "Post-Rock Shimmer", { { "sound", glass }, { "motion", arpWander }, { "rate", 3 }, { "colour", .5f }, { "open", .8f }, { "ring", 3 }, { "wobble", .4f } }, "Styles" },
-        { "Falling Harp", { { "sound", glass }, { "motion", strumDown }, { "strum", 95 }, { "colour", .65f }, { "open", 1 }, { "ring", 2.5f }, { "tone", .4f } }, "Instruments" },
-        { "Choir Loft", { { "sound", choir }, { "colour", .45f }, { "open", .7f }, { "soft", .5f }, { "ring", 1.8f }, { "strum", 30 }, { "wobble", .5f } }, "Instruments" },
-        { "Broken Accordion", { { "sound", reed }, { "colour", .4f }, { "strange", .25f }, { "wobble", .85f }, { "tone", .4f }, { "ring", .15f } }, "Instruments" },
-        { "Up The Stairs", { { "motion", arpUp }, { "rate", 3 }, { "colour", .5f }, { "open", .6f }, { "ring", .5f }, { "strum", 0 } }, "Instruments" },
-        { "Wrong Planet", { { "sound", glass }, { "strange", .6f }, { "colour", .7f }, { "open", .7f }, { "strum", 40 }, { "ring", 2.5f }, { "wobble", .5f } }, "Strange" },
-        { "The Rapture", { { "sound", choir }, { "strange", .9f }, { "colour", .9f }, { "open", .9f }, { "soft", .7f }, { "ring", 4 }, { "tone", .7f }, { "scale", 5 }, { "wobble", .6f } }, "Strange" },
+        { "2 AM", { { "colour", .75f }, { "open", .5f }, { "strum", 22 }, { "tone", .3f }, { "wobble", .5f }, { "ring", 1 }, { "scale", 1 }, { "space", .4f } }, "Styles" },
+        { "Dark R&B Keys", { { "sound", fm }, { "colour", .6f }, { "open", .4f }, { "tone", .33f }, { "wobble", .35f }, { "ring", .8f }, { "scale", 1 }, { "space", .4f } }, "Styles" },
+        { "Big Ballad", { { "sound", fm }, { "colour", .35f }, { "open", .55f }, { "wobble", .4f }, { "ring", 1.2f }, { "space", .45f } }, "Styles" },
+        { "Sunday Organ", { { "sound", organ }, { "colour", .3f }, { "open", .4f }, { "ring", .08f }, { "tone", .45f }, { "wobble", .5f }, { "strum", 0 } }, "Styles" },
+        { "House Stabs", { { "sound", pluck }, { "motion", offbeats }, { "rate", 1 }, { "gate", .3f }, { "colour", .6f }, { "tone", .5f }, { "ring", .15f }, { "strum", 0 }, { "bass", 0 }, { "scale", 1 } }, "Styles" },
+        { "Trance Gate", { { "sound", pad }, { "motion", pulse }, { "rate", 7 }, { "gate", .5f }, { "colour", .25f }, { "open", .5f }, { "tone", .7f }, { "ring", .1f }, { "scale", 1 } }, "Styles" },
+        { "Cloud Arp", { { "sound", fm }, { "motion", arpUpDown }, { "rate", 7 }, { "octaves", 1 }, { "gate", .9f }, { "colour", .5f }, { "tone", .4f }, { "ring", 1.2f }, { "scale", 1 }, { "space", .6f } }, "Moving" },
+        { "Post-Rock Shimmer", { { "sound", guitar }, { "motion", arpWander }, { "rate", 7 }, { "octaves", 1 }, { "gate", 1.4f }, { "colour", .5f }, { "open", .7f }, { "ring", 2.5f }, { "space", .7f } }, "Moving" },
+        { "Piano Ostinato", { { "sound", grand }, { "motion", arpThumb }, { "rate", 4 }, { "gate", 1.2f }, { "colour", .25f }, { "open", .3f }, { "wobble", 0 }, { "ring", .7f }, { "space", .3f } }, "Moving" },
+        { "Music Box", { { "sound", vibes }, { "motion", arpUp }, { "rate", 7 }, { "octaves", 1 }, { "colour", .5f }, { "ring", 1.5f }, { "bass", 0 }, { "space", .4f } }, "Moving" },
+        { "Rolling Rhodes", { { "motion", arpOutside }, { "rate", 7 }, { "gate", 1 }, { "swing", .35f }, { "colour", .6f }, { "open", .4f }, { "scale", 2 } }, "Moving" },
+        { "Saw Runner", { { "sound", pluck }, { "motion", arpUp }, { "rate", 7 }, { "octaves", 1 }, { "gate", .45f }, { "colour", .25f }, { "tone", .45f }, { "ring", .2f }, { "scale", 1 }, { "space", .3f } }, "Moving" },
+        { "Pumping Eighths", { { "sound", guitar }, { "motion", pulse }, { "rate", 4 }, { "gate", .95f }, { "colour", .15f }, { "open", .5f }, { "wobble", .15f }, { "ring", .3f } }, "Moving" },
+        { "Falling Harp", { { "sound", vibes }, { "motion", strumDown }, { "strum", 95 }, { "colour", .65f }, { "open", 1 }, { "ring", 2.5f }, { "space", .55f } }, "Moving" },
+        { "Wrong Planet", { { "sound", vibes }, { "strange", .6f }, { "colour", .7f }, { "open", .7f }, { "strum", 40 }, { "ring", 2.5f }, { "wobble", .5f }, { "space", .7f } }, "Strange" },
+        { "The Rapture", { { "sound", strings }, { "strange", .9f }, { "colour", .9f }, { "open", .9f }, { "soft", .6f }, { "ring", 3 }, { "tone", .6f }, { "scale", 5 }, { "space", .9f }, { "out", -2 } }, "Strange" },
         { "Melted Tape", { { "strange", .4f }, { "colour", .6f }, { "wobble", 1 }, { "tone", .25f }, { "ring", 2 }, { "strum", 60 } }, "Strange" },
+        { "Broken Clock", { { "sound", felt }, { "motion", arpWander }, { "rate", 8 }, { "octaves", 1 }, { "swing", .7f }, { "strange", .35f }, { "colour", .5f }, { "wobble", .75f }, { "ring", 1.2f }, { "space", .5f } }, "Strange" },
     };
     return i;
 }
@@ -238,21 +254,23 @@ int voice (const Built& b, int pressed, float open, float smoothness, bool bass,
 //==============================================================================
 struct Tone
 {
-    bool on = false, held = false;
+    bool on = false, held = false, leaving = false;
     int note = 0;
-    float vel = 0, env = 0, fall = 1, age = 0, pan = 0;
-    float phase[4] {};
-    Svf filter[3];
-    OnePole smoothLp;
+    float vel = 0, env = 0, age = 0, pan = 0, level = 1;
+    float phase[6] {};
+    Svf filter[4];
+    Playback sound;
 
-    void start (int n, float v, Rng& rng)
+    void start (int n, float v, Rng& rng, const Take* take, const Pack* pack)
     {
-        if (! on) { env = 0; for (auto& f : filter) f.reset(); smoothLp = {}; }
+        *this = {};
         on = held = true;
-        note = n; vel = v; fall = 1; age = 0;
+        note = n; vel = v;
         for (auto& p : phase) p = rng.uni();
         pan = std::clamp (((float) n - 62.0f) / 40.0f, -0.6f, 0.6f);
+        if (take != nullptr) sound.start (*pack, *take);
     }
+    void leave() { leaving = true; held = false; note = -1; }   // the same key was struck again
 
     static float turn (float& p, float inc) { p += inc; p -= std::floor (p); return p; }
     static float saw (float& p, float inc)
@@ -266,83 +284,99 @@ struct Tone
 
     void add (float* l, float* r, int n, int kind, double sr, float softness, float release, float bright, float bend)
     {
-        const float hz = 440.0f * std::exp2 (((float) note - 69.0f) / 12.0f) * bend, inc = std::min (0.45f, hz / (float) sr), dt = 1.0f / (float) sr;
-        const float slowest = kind == pad || kind == choir ? 0.02f : kind == reed ? 0.008f : 0.0015f;
-        const float up = 1.0f - std::exp (-dt / (slowest + 0.7f * softness * softness)), down = 1.0f - std::exp (-dt * 3.0f / release);
-        const float ringing = kind == keys ? std::exp (-dt / (2.6f * std::exp2 ((60.0f - (float) note) / 24.0f))) : kind == glass ? std::exp (-dt / (2.2f * std::exp2 ((66.0f - (float) note) / 20.0f))) : 1.0f;
-        const float left = std::cos ((pan + 1) * 0.25f * kPi), right = std::sin ((pan + 1) * 0.25f * kPi);
-        const float cut = Svf::coef (std::min (15000.0f, hz * (1.2f + 5 * bright) + 250 + 5200 * bright * bright * (0.5f + 0.5f * vel)), sr);
-        const float f1 = Svf::coef (lerp (420, 760, bright), sr), f2 = Svf::coef (lerp (900, 1250, bright), sr), f3 = Svf::coef (2850, sr);
-        // Near the top of the hearing range, modulated tones would fold back down.
-        const float room = clamp01 ((0.30f - inc * 3.0f) * 6.0f);
-        for (int i = 0; i < n; ++i)
+        const float dt = 1.0f / (float) sr, slowest = kind == pad ? 0.02f : 0.0012f;
+        const float up = 1.0f - std::exp (-dt / (slowest + 0.7f * softness * softness)), down = 1.0f - std::exp (-dt * 3.0f / release), quick = std::exp (-dt / 0.008f);
+        const float left = std::cos ((pan + 1) * 0.25f * kPi) * 1.414f, right = std::sin ((pan + 1) * 0.25f * kPi) * 1.414f;
+        const auto shape = [&]
         {
             env += (held ? up : down) * ((held ? 1.0f : 0.0f) - env);
-            fall *= ringing;
+            if (leaving) level *= quick;
             age += dt;
-            float x = 0;
-            switch (kind)
+            return env * level;
+        };
+
+        if (sound.on())
+        {
+            const double step = std::exp2 (((leaving ? sound.take->note : (float) note) - sound.take->note) / 12.0f) * bend * Pack::kRate / sr;
+            const bool wide = sound.pack->channels > 1;
+            const float loud = (kind == strings ? 1.18f : 0.80f) * (0.22f + 0.78f * std::pow (vel, 1.4f)), gl = wide ? loud : loud * left, gr = wide ? loud : loud * right;
+            if (! leaving) speed = step;
+            for (int i = 0; i < n && sound.on(); ++i)
             {
-                case keys:
-                {
-                    // Two tuned bars: one warm, one a short bell on the attack.
-                    const float bell = std::sin (kTau * turn (phase[1], std::min (0.45f, inc * 14))) * std::exp (-age * 16) * (0.15f + 0.9f * bright) * vel * room;
-                    const float warm = std::sin (kTau * turn (phase[2], inc)) * (0.35f + 1.5f * bright * vel) * (0.25f + 0.75f * fall);
-                    x = 0.50f * fall * (std::sin (kTau * turn (phase[0], inc) + warm * vel) + 0.45f * std::sin (kTau * phase[0] + bell));
-                    break;
-                }
-                case pad:
-                    x = saw (phase[0], inc * 1.0035f) + saw (phase[1], inc * 0.9968f) + 0.6f * saw (phase[2], inc * 0.5f);
-                    filter[0].tick (x * 0.34f, cut, 1.2f);
-                    x = filter[0].lp;
-                    break;
-                case organ:
-                {
-                    turn (phase[0], inc * 0.5f);
-                    const float p = kTau * phase[0];
-                    x = 0.34f * std::sin (p) + 0.40f * std::sin (2 * p) + 0.22f * std::sin (3 * p) + bright * (0.24f * std::sin (4 * p) + 0.16f * std::sin (6 * p) + (inc < 0.08f ? 0.12f * std::sin (8 * p) : 0.0f));
-                    x += 0.25f * std::exp (-age * 90) * std::sin (9 * p);
-                    x *= 0.75f;
-                    break;
-                }
-                case glass:
-                {
-                    const float strike = std::exp (-age * 5);
-                    x = std::sin (kTau * turn (phase[0], inc) + (0.2f + 1.8f * bright) * strike * room * std::sin (kTau * turn (phase[1], std::min (0.45f, inc * 3.501f))));
-                    x = 0.55f * fall * (x + 0.35f * fall * std::sin (kTau * turn (phase[2], std::min (0.45f, inc * 2.003f))));
-                    break;
-                }
-                case reed:
-                {
-                    const float a = saw (phase[0], inc), b = saw (phase[1], inc * 1.0065f);
-                    float half = phase[0] + 0.32f; half -= std::floor (half);
-                    x = 0.4f * (a - (2 * half - 1)) + 0.3f * b;
-                    filter[0].tick (x * 0.6f, cut, 0.9f);
-                    filter[1].tick (filter[0].lp, Svf::coef (1100 + 900 * bright, sr), 0.8f);
-                    x = 0.65f * filter[0].lp + 0.45f * filter[1].bp;
-                    break;
-                }
-                case choir:
-                {
-                    x = 0.5f * (saw (phase[0], inc * 1.004f) + saw (phase[1], inc * 0.9962f)) + 0.35f * saw (phase[2], inc * 1.0011f);
-                    filter[0].tick (x, f1, 0.22f); filter[1].tick (x, f2, 0.16f); filter[2].tick (x, f3, 0.12f);
-                    x = 1.4f * (0.34f * filter[0].bp + 0.20f * filter[1].bp + 0.07f * (0.4f + bright) * filter[2].bp + 0.05f * filter[0].lp);
-                    break;
-                }
+                float a, b;
+                sound.next (speed, a, b);
+                const float e = shape();
+                l[i] += a * e * gl;
+                r[i] += b * e * gr;
             }
-            x *= env * (0.35f + 0.65f * vel) * 0.30f;
-            l[i] += x * left;
-            r[i] += x * right;
+            if (! sound.on()) on = false;
         }
-        if ((! held && env < 2.0e-5f) || fall < 2.0e-5f) on = false;
+        else if (kind < organ)
+            on = false;   // was a recording, and has run out
+        else
+        {
+            const float hz = 440.0f * std::exp2 (((float) std::max (0, note) - 69.0f) / 12.0f) * bend;
+            if (! leaving) speed = std::min (0.45f, hz / (float) sr);
+            const auto inc = (float) speed;
+            const float loud = (0.35f + 0.65f * vel);
+            for (int i = 0; i < n; ++i)
+            {
+                const float e = shape() * loud;
+                float a = 0, b = 0;
+                switch (kind)
+                {
+                    case organ:
+                    {
+                        // Drawbars: the first three always out, the rest pulled by Tone. A click and a short high knock as the key goes down.
+                        turn (phase[0], inc * 0.5f);
+                        const float p = kTau * phase[0], room = clamp01 ((0.40f - inc * 4.0f) * 8.0f);
+                        a = 0.30f * std::sin (p) + 0.34f * std::sin (2 * p) + 0.24f * std::sin (3 * p)
+                            + bright * (0.24f * std::sin (4 * p) + 0.12f * std::sin (6 * p) + room * (0.17f * std::sin (8 * p) + 0.07f * std::sin (10 * p) + 0.08f * std::sin (12 * p) + 0.07f * std::sin (16 * p)));
+                        a += room * (0.30f * std::exp (-age * 9) * std::sin (6 * p) + 0.10f * std::exp (-age * 300) * std::sin (23 * p));
+                        a = b = a * 0.34f;
+                        break;
+                    }
+                    case pad:
+                    {
+                        // Five saws spread over the room, through a filter that breathes.
+                        if (i % 16 == 0) cut = Svf::coef (std::min (14000.0f, (hz * (1.1f + 3.5f * bright) + 180 + 4200 * bright * bright) * (1.0f + 0.22f * std::sin (kTau * (0.11f * age + phase[5])))), sr);
+                        const float middle = saw (phase[0], inc) + 0.7f * std::sin (kTau * turn (phase[4], inc * 0.5f));
+                        a = middle + saw (phase[1], inc * 1.0048f) + saw (phase[2], inc * 0.9931f);
+                        b = middle + saw (phase[3], inc * 0.9955f) + saw (extra, inc * 1.0066f);
+                        filter[0].tick (a * 0.10f, cut, 1.5f); filter[1].tick (filter[0].lp, cut, 0.9f); a = filter[1].lp;
+                        filter[2].tick (b * 0.10f, cut, 1.5f); filter[3].tick (filter[2].lp, cut, 0.9f); b = filter[3].lp;
+                        break;
+                    }
+                    default:
+                    {
+                        // Pluck: saws a little apart, and a filter that snaps shut.
+                        if (i % 8 == 0) cut = Svf::coef (std::min (15000.0f, hz * (1.0f + 2.0f * bright) + 120 + (900 + 9000 * bright) * (0.35f + 0.65f * vel) * std::exp (-age * (11.0f - 5.0f * bright))), sr);
+                        const float middle = saw (phase[0], inc) + 0.5f * saw (phase[1], inc * 0.5f);
+                        a = middle + 0.8f * saw (phase[2], inc * 1.0058f);
+                        b = middle + 0.8f * saw (phase[3], inc * 0.9942f);
+                        const float decay = 0.22f + 0.78f * std::exp (-age * 3.2f);
+                        filter[0].tick (a * 0.17f, cut, 1.4f); filter[1].tick (filter[0].lp, cut, 0.55f); a = filter[1].lp * decay;
+                        filter[2].tick (b * 0.17f, cut, 1.4f); filter[3].tick (filter[2].lp, cut, 0.55f); b = filter[3].lp * decay;
+                        break;
+                    }
+                }
+                l[i] += a * e * (kind == organ ? left : 1.0f);
+                r[i] += b * e * (kind == organ ? right : 1.0f);
+            }
+        }
+        if ((! held && env < 2.0e-5f) || level < 1.0e-3f) on = false;
     }
+
+private:
+    double speed = 0;
+    float cut = 0.1f, extra = 0;
 };
 
 //==============================================================================
 class Swoon : public Plugin
 {
 public:
-    Swoon() : Plugin (makeInfo()) { for (auto& s : lit) s = 0; }
+    Swoon() : Plugin (makeInfo()), shelf (swoon_sounds::getNamedResource, { "rhodes", "grand", "felt", "fm", "guitar", "vibes", "strings" }) { for (auto& s : lit) s = 0; }
     std::unique_ptr<Canvas> createCanvas() override;
 
     std::atomic<uint8_t> lit[128];                    // notes sounding now, for the picture
@@ -352,33 +386,62 @@ public:
 
     Built build (int note, unsigned forced) const { return chordFor (note, (int) val (root), (int) val (scale), val (colour), val (strange), (int) val (shape), forced); }
 
-    // Everything played since the last long pause, as a MIDI file.
-    juce::File writeMidi() const
+    // What has been played, as a MIDI file: the last phrase only, or everything since the last long pause.
+    juce::File played (bool phrase) const override
     {
         const uint32_t end = logged.load (std::memory_order_acquire);
-        uint32_t begin = end;
-        while (begin > 0 && end - begin < kLog - 8)
-        {
-            const auto &e = log[(begin - 1) % kLog];
-            if (begin < end) { const auto& after = log[begin % kLog]; if (after.at < e.at - 0.01 || after.at > e.at + 16) break; }
-            --begin;
-        }
-        while (begin < end && log[begin % kLog].velocity == 0) ++begin;
-        if (begin >= end) return {};
-        const double start = std::floor (log[begin % kLog].at / 4 + 1.0e-6) * 4;
-        juce::MidiMessageSequence track;
-        track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / std::max (1.0, transport.bpm))));
+        const double now = beats.load (std::memory_order_relaxed), bpm = std::max (1.0, tempo.load (std::memory_order_relaxed));
+        // A phrase ends where the hands left the keys for two seconds, or a bar if that is shorter.
+        const double pause = phrase ? std::clamp (2.0 * bpm / 60.0, 1.5, 4.0) : 16.0;
+        auto at = [&] (uint32_t i) -> const Logged& { return log[i % kLog]; };
+
+        // Forwards, so notes that are still held don't count as a pause.
+        uint32_t begin = end > kLog - 8 ? end - (kLog - 8) : 0;
+        int open = 0;
+        double silentSince = -1.0e9;
         for (uint32_t i = begin; i < end; ++i)
         {
-            const auto& e = log[i % kLog];
-            const double t = std::max (0.0, std::round ((e.at - start) * 960));
-            track.addEvent (e.velocity > 0 ? juce::MidiMessage::noteOn (1, e.note, e.velocity) : juce::MidiMessage::noteOff (1, e.note), t);
+            const auto& e = at (i);
+            if (e.velocity > 0)
+            {
+                if (open == 0 && e.at - silentSince > pause) begin = i;
+                ++open;
+            }
+            else if (open > 0 && --open == 0)
+                silentSince = e.at;
         }
+        while (begin < end && at (begin).velocity == 0) ++begin;
+        if (begin >= end) return {};
+
+        // On the project's grid if it was running, otherwise from the first note.
+        const auto& first = at (begin);
+        const double bar = std::max (1.0, barLength.load (std::memory_order_relaxed));
+        const double lead = first.song > -1.0e8 ? std::max (0.0, first.song - std::floor ((first.song + 0.12) / bar) * bar) : 0.0;
+        auto tick = [&] (double t) { return std::max (0.0, std::round ((t - first.at + lead) * 960)); };
+        juce::MidiMessageSequence track;
+        track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / bpm)));
+        int ringing[128] {};
+        double finish = 0;
+        for (uint32_t i = begin; i < end; ++i)
+        {
+            const auto& e = at (i);
+            if (e.velocity == 0 && ringing[e.note] == 0) continue;
+            ringing[e.note] += e.velocity > 0 ? 1 : -1;
+            finish = std::max (finish, tick (e.at));
+            track.addEvent (e.velocity > 0 ? juce::MidiMessage::noteOn (1, e.note, e.velocity) : juce::MidiMessage::noteOff (1, e.note), tick (e.at));
+        }
+        for (int k = 0; k < 128; ++k)
+            for (; ringing[k] > 0; --ringing[k])
+            {
+                finish = std::max (finish, std::min (tick (now), finish + 4 * 960));
+                track.addEvent (juce::MidiMessage::noteOff (1, k), finish);
+            }
         track.updateMatchedPairs();
+        track.addEvent (juce::MidiMessage::endOfTrack(), std::ceil (finish / (960 * bar) - 0.05) * 960 * bar);
         juce::MidiFile midi;
         midi.setTicksPerQuarterNote (960);
         midi.addTrack (track);
-        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("LibreDSP").getChildFile ("Swoon chords.mid");
+        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("LibreDSP").getChildFile (phrase ? "Swoon last phrase.mid" : "Swoon session.mid");
         file.getParentDirectory().createDirectory();
         file.deleteFile();
         if (auto stream = file.createOutputStream()) midi.writeTo (*stream, 0);
@@ -386,8 +449,8 @@ public:
     }
 
 private:
-    struct Held { int key = -1, count = 0, step = 0; float velocity = 0; int notes[kMost] {}; bool down = false; double since = 0; };
-    struct Due { int64_t at = -1; int note = 0, owner = -1; float velocity = 0; };   // velocity 0: note off
+    struct Held { int key = -1, count = 0, skip = 0, step = 0, lastStep = -1; float velocity = 0; int notes[kMost] {}; bool down = false, first = false, played = false; uint32_t order = 0; };   // skip: 1 if the bass holds its own note
+    struct Due { int64_t at = -1; int note = 0, owner = -1; float velocity = 0; uint32_t id = 0; };   // velocity 0: note off, for the note started with the same id
 
     bool keepAwake() const override
     {
@@ -399,7 +462,8 @@ private:
     void prepareDsp() override
     {
         for (auto& c : tape) c.prepare ((int) (0.06 * sr));
-        for (auto& c : room) c.prepare ((int) (0.09 * sr));
+        shelf.prepare ((int) val (sound));
+        room.prepare (sr);
         for (auto& h : held) h = {};
         pedal = false;
         lowHeld = 0;
@@ -411,14 +475,15 @@ private:
     {
         for (auto& t : tones) t.on = false;
         for (auto& c : tape) c.clear();
-        for (auto& c : room) c.clear();
-        for (auto& d : damp) d = {};
+        room.reset();
+        for (auto& f : colouring) f.reset();
+        for (auto& o : owned) o = {};
         for (auto& d : due) d.at = -1;
         for (auto& c : counts) c = 0;
         for (auto& s : lit) s = 0;
         for (auto& h : held) h = {};
         depth.reset();
-        clock = 0; quarter = 0; lfo = lfo2 = 0;
+        clock = 0; quarter = 0; lfo = lfo2 = 0; reached = -1.0e9; starts = 0;
     }
 
     void noteEvent (const juce::MidiMessage& m, int offset) override
@@ -431,10 +496,10 @@ private:
         else if (m.isNoteOff())
         {
             if (const int k = m.getNoteNumber() - kLowKeys; k >= 0 && k < kLowCount) { lowHeld &= ~(1u << k); lowKeys = lowHeld; }
-            else for (auto& h : held) if (h.key == m.getNoteNumber() && h.down) { h.down = false; if (! pedal) letGo (h, offset); }
+            else for (auto& h : held) if (h.key == m.getNoteNumber() && h.down) { h.down = false; if (! pedal && val (latch) < 0.5f) letGo (h, offset); }
         }
         else if (m.isSustainPedalOn()) pedal = true;
-        else if (m.isSustainPedalOff()) { pedal = false; for (auto& h : held) if (h.key >= 0 && ! h.down) letGo (h, offset); }
+        else if (m.isSustainPedalOff()) { pedal = false; if (val (latch) < 0.5f) for (auto& h : held) if (h.key >= 0 && ! h.down) letGo (h, offset); }
         else if (m.isAllNotesOff() || m.isAllSoundOff()) { for (auto& h : held) if (h.key >= 0) letGo (h, offset); }
         else if (m.isPitchWheel()) { bend = std::exp2 ((float) (m.getPitchWheelValue() - 8192) / 8192.0f / 6.0f); send (m, offset); }
         else if (! m.isSustainPedalOn()) send (m, offset);
@@ -442,6 +507,8 @@ private:
 
     void press (int key, float velocity, int offset)
     {
+        if (val (latch) > 0.5f && ! pedal && std::none_of (held, held + 8, [] (auto& h) { return h.key >= 0 && h.down; }))
+            for (auto& h : held) if (h.key >= 0) letGo (h, offset);   // the next chord replaces the latched one
         for (auto& h : held) if (h.key == key) letGo (h, offset);
         Held* slot = nullptr;
         bool alone = true;
@@ -455,6 +522,8 @@ private:
         h.velocity = velocity;
         h.count = voice (b, key, val (openness), val (smooth), val (bassNote) > 0.5f, last, lastCount, h.notes);
         // Bass notes don't take part in the next chord's voice leading.
+        h.order = ++presses;
+        h.first = alone;
         const int skip = val (bassNote) > 0.5f && h.count > 1 && h.notes[1] - h.notes[0] > 2 && h.notes[0] < 44 ? 1 : 0;
         lastCount = h.count - skip;
         std::copy_n (h.notes + skip, lastCount, last);
@@ -474,7 +543,11 @@ private:
             }
         }
         else
-            h.since = -1;   // waits for the clock
+        {
+            // Waits for the clock, except for the bass under an arp.
+            h.skip = how < pulse ? skip : 0;
+            if (h.skip > 0) plan (offset, h.notes[0], velocity * 0.9f, key);
+        }
     }
 
     void letGo (Held& h, int offset)
@@ -488,19 +561,49 @@ private:
         for (auto& d : due) if (d.at >= 0 && d.owner == key) d.at = -1;
     }
 
-    void plan (int64_t wait, int note, float velocity, int owner)
+    void step (Held& h, int how, double beat, int offset, int64_t lasting)
     {
-        for (auto& d : due) if (d.at < 0) { d = { clock + wait, note, owner, velocity }; return; }
+        // Loudest on the beat, softer between.
+        const double part = beat - std::floor (beat + 1.0e-6);
+        const float accent = (how == offbeats || part < 0.01 ? 1.0f : std::fabs (part - 0.5) < 0.01 ? 0.86f : 0.74f) * (0.97f + 0.06f * rng.uni());
+        const auto id = ++serial;
+        auto one = [&] (int note, float v) { plan (offset, note, v, h.key, id); plan (offset + std::max<int64_t> (32, lasting), note, 0, h.key, id); };
+        h.played = true;
+        if (how >= pulse)
+        {
+            for (int i = 0; i < h.count; ++i) one (h.notes[i], h.velocity * accent);
+            return;
+        }
+        const int n = h.count - h.skip, range = n * (1 + (int) val (octaves)), s = h.step++;
+        int i = 0;
+        switch (how)
+        {
+            case arpUp:      i = s % range; break;
+            case arpDown:    i = range - 1 - s % range; break;
+            case arpUpDown:  { const int around = std::max (1, 2 * range - 2), j = s % around; i = j < range ? j : around - j; break; }
+            case arpOutside: { const int j = s % range; i = j % 2 == 0 ? j / 2 : range - 1 - j / 2; break; }
+            case arpThumb:   { const int order[4] { 0, n - 1, n / 2, n - 1 }; i = order[s % 4] + n * ((s / 4) % (range / n)); break; }
+            default:         { i = (int) (rng.uni() * 0.9999f * (float) range); if (i == h.lastStep) i = (i + 1 + (int) (rng.uni() * 0.9999f * (float) std::max (1, range - 1))) % range; break; }
+        }
+        h.lastStep = i;
+        int note = h.notes[h.skip + i % n] + 12 * (i / n);
+        while (note > 108) note -= 12;
+        one (note, h.velocity * accent);
     }
 
-    void on (int note, float velocity, int owner, int offset)
+    void plan (int64_t wait, int note, float velocity, int owner, uint32_t id = 0)
+    {
+        for (auto& d : due) if (d.at < 0) { d = { clock + wait, note, owner, velocity, id }; return; }
+    }
+
+    void on (int note, float velocity, int owner, int offset, uint32_t id)
     {
         for (auto& s : owned) if (s.owner == owner && s.note == note) { off (note, offset); s.owner = -1; }
         if (counts[note] > 0) send (juce::MidiMessage::noteOff (1, note), offset);
         ++counts[note];
         send (juce::MidiMessage::noteOn (1, note, std::clamp (velocity, 0.02f, 1.0f)), offset);
         remember (note, velocity);
-        for (auto& s : owned) if (s.owner < 0) { s = { note, owner }; break; }
+        for (auto& s : owned) if (s.owner < 0) { s = { note, owner, id }; break; }
         lit[note].store (1, std::memory_order_relaxed);
         if (starts < 64) queue[starts++] = { note, velocity, offset };
     }
@@ -517,7 +620,7 @@ private:
     void remember (int note, float velocity)
     {
         const auto i = logged.load (std::memory_order_relaxed);
-        log[i % kLog] = { transport.playing ? transport.ppq : free, note, velocity };
+        log[i % kLog] = { beats.load (std::memory_order_relaxed), transport.playing ? transport.ppq - transport.bar + transport.barLength * std::round (transport.bar / transport.barLength) : -1.0e9, note, velocity };
         logged.store (i + 1, std::memory_order_release);
     }
 
@@ -532,38 +635,39 @@ private:
 
         // Arps and pulses, on the project's beat when it runs and on their own when it doesn't.
         const int how = (int) val (motion);
-        const double perSample = transport.bpm / 60.0 / sr, length = rates[(int) val (rate)];
-        const double q0 = transport.playing ? transport.ppq : quarter, q1 = q0 + n * perSample;
-        if (how > strumDown)
+        const double perSample = transport.bpm / 60.0 / sr;
+        double q0 = transport.playing ? transport.ppq : quarter;
+        const double q1 = q0 + n * perSample;
+        if (std::fabs (q0 - reached) < 1.0e-3) q0 = reached;   // hosts round their positions. Don't let a step fall between two blocks, or into both.
+        reached = q1;
+        if (val (latch) < 0.5f && ! pedal)
+            for (auto& h : held) if (h.key >= 0 && ! h.down) letGo (h, 0);
+        Held* top = nullptr;   // with several keys down, the newest one moves
+        for (auto& h : held) if (h.key >= 0 && (top == nullptr || h.order > top->order)) top = &h;
+        if (how > strumDown && top != nullptr)
         {
-            const double shift = how == offbeats ? 0.5 * length : 0;
-            const auto beat = (int64_t) std::ceil ((q0 - shift) / length - 1.0e-9);
-            const double at = (double) beat * length + shift;
-            const bool now = at < q1;
-            for (auto& h : held)
+            const double length = rates[(int) val (rate)], shift = how == offbeats ? 0.5 * length : 0;
+            const auto from = (int64_t) std::floor ((q0 - shift) / length) - 1;
+            bool played = false;
+            double before = -1.0e9;
+            for (auto k = from; k <= from + 3; ++k)
             {
-                if (h.key < 0) continue;
-                const bool fresh = h.since < 0 && how != offbeats && ! now && transport.playing && std::fmod (q0, length) < 0.35 * length;   // pressed a touch late: play right away
-                if (! now && ! fresh) continue;
-                h.since = 0;
-                const int offset = now ? std::clamp ((int) ((at - q0) / perSample), 0, n - 1) : 0;
-                const auto lasting = (int64_t) (length * 0.62 / perSample);
-                if (how == pulse || how == offbeats)
+                const double at = (double) k * length + shift + ((k & 1) != 0 ? 0.36 * val (swing) * length : 0.0);
+                if (at < q0) before = std::max (before, at);
+                if (at >= q0 && at < q1)
                 {
-                    const float accent = how == offbeats || h.step % 4 == 0 ? 1.0f : h.step % 2 == 0 ? 0.8f : 0.62f;
-                    for (int i = 0; i < h.count; ++i) { plan (offset, h.notes[i], h.velocity * accent, h.key); plan (offset + lasting, h.notes[i], 0, h.key); }
+                    step (*top, how, (double) k * length, std::clamp ((int) ((at - q0) / perSample), 0, n - 1), (int64_t) (length * val (hold) / perSample));
+                    played = true;
                 }
-                else
-                {
-                    const int i = how == arpUp ? h.step % h.count : how == arpDown ? h.count - 1 - h.step % h.count : (int) (rng.uni() * 0.999f * (float) h.count);
-                    plan (offset, h.notes[i], h.velocity * (h.step % 4 == 0 ? 1.0f : 0.78f), h.key);
-                    plan (offset + lasting, h.notes[i], 0, h.key);
-                }
-                ++h.step;
             }
+            // The first chord, a touch late: play it now instead of leaving a hole.
+            if (! played && ! top->played && top->first && transport.playing && how != offbeats && q0 - before < 0.4 * length)
+                step (*top, how, 0, 0, (int64_t) (length * val (hold) / perSample));
         }
         quarter += n * perSample;
-        free += n * perSample;
+        beats.store (beats.load (std::memory_order_relaxed) + n * perSample, std::memory_order_relaxed);
+        tempo.store (transport.bpm, std::memory_order_relaxed);
+        barLength.store (transport.barLength, std::memory_order_relaxed);
 
         // In order of time, endings first.
         for (;;)
@@ -575,14 +679,15 @@ private:
             const auto d = *next;
             next->at = -1;
             const int offset = (int) std::max<int64_t> (0, d.at - clock);
-            if (d.velocity > 0) on (d.note, d.velocity, d.owner, offset);
-            else for (auto& s : owned) if (s.owner == d.owner && s.note == d.note) { off (d.note, offset); s.owner = -1; break; }
+            if (d.velocity > 0) on (d.note, d.velocity, d.owner, offset, d.id);
+            else for (auto& s : owned) if (s.owner == d.owner && s.note == d.note && s.id == d.id) { off (d.note, offset); s.owner = -1; break; }
         }
         clock += n;
 
         std::fill_n (l, n, 0.0f);
         std::fill_n (r, n, 0.0f);
         const int kind = (int) val (sound);
+        const auto* pack = kind <= strings ? shelf.get (kind, isNonRealtime()) : nullptr;
         std::stable_sort (queue, queue + starts, [] (auto& a, auto& b) { return a.offset < b.offset; });
         const float amount = val (wobble);
         lfo += 0.7f * (float) n / (float) sr; lfo -= std::floor (lfo);
@@ -600,10 +705,11 @@ private:
             if (queue[i].velocity > 0)
             {
                 Tone* t = nullptr;
-                for (auto& v : tones) if (v.on && v.note == queue[i].note) { t = &v; break; }
-                if (t == nullptr) for (auto& v : tones) if (! v.on) { t = &v; break; }
-                if (t == nullptr) { t = &tones[0]; for (auto& v : tones) if (v.env * v.fall < t->env * t->fall) t = &v; }
-                t->start (queue[i].note, queue[i].velocity, rng);
+                for (auto& v : tones) if (v.on && v.note == queue[i].note) v.leave();
+                for (auto& v : tones) if (! v.on) { t = &v; break; }
+                if (t == nullptr) { t = &tones[0]; for (auto& v : tones) if (v.env * v.level < t->env * t->level) t = &v; }
+                if (kind <= strings && pack == nullptr) continue;
+                t->start (queue[i].note, queue[i].velocity, rng, pack != nullptr ? &pack->pick (queue[i].note, queue[i].velocity, 0) : nullptr, pack);
             }
             else
                 for (auto& v : tones) if (v.on && v.note == queue[i].note) v.held = false;
@@ -612,10 +718,24 @@ private:
         starts = 0;
         if (kind == notesOnly) return;
 
-        // Chorus that turns into a failing tape machine, then a little air.
-        const float slow = std::sin (kTau * lfo), quick = std::sin (kTau * lfo2);
+        // The synths have Tone in their filters. Recordings get it here: dull below the middle, airy above.
+        const float bright = val (tone);
+        if (kind <= strings)
+        {
+            const float g = Svf::coef (bright < 0.5f ? 700.0f * std::exp2 (9.4f * bright) : 2600.0f, sr), lift = 1.1f * std::max (0.0f, bright - 0.5f) * 2;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    float& x = c == 0 ? l[i] : r[i];
+                    colouring[c].tick (x, g, 1.414f);
+                    x = bright < 0.5f ? colouring[c].lp : x + lift * colouring[c].hp;
+                }
+        }
+
+        // Chorus that turns into a failing tape machine, then the room.
+        const float quick = std::sin (kTau * lfo2);
         depth.set ((float) sr * 0.001f * (1.6f * amount + 3.2f * amount * amount * amount * (0.7f + 0.5f * quick)), ctl, n);
-        const float wet = std::min (0.5f, 0.9f * amount), a = OnePole::coef (4500, sr);
+        const float wet = std::min (0.5f, 0.9f * amount);
         for (int i = 0; i < n; ++i)
         {
             const float d = depth.next();
@@ -628,23 +748,19 @@ private:
             const float straight = 1.0f - smoothstep (clamp01 (amount * 2 - 1));
             l[i] = l[i] * straight * (1 - wet) + cl * (wet + (1 - wet) * (1 - straight));
             r[i] = r[i] * straight * (1 - wet) + cr * (wet + (1 - wet) * (1 - straight));
-
-            static constexpr float ms[4] { 31.7f, 41.3f, 53.9f, 67.1f };
-            float o[4], sum = 0;
-            for (int k = 0; k < 4; ++k) { o[k] = damp[k].lp (room[k].at ((int) (0.001f * ms[k] * (float) sr)), a); sum += o[k]; }
-            const float in = 0.5f * (l[i] + r[i]);
-            for (int k = 0; k < 4; ++k) room[k].push (in + 0.80f * (o[k] - 0.5f * sum));
-            l[i] += 0.13f * (o[0] - o[2]);
-            r[i] += 0.13f * (o[1] - o[3]);
-            for (float* x : { l + i, r + i }) *x = *x * 1.35f / std::sqrt (1 + *x * *x * 1.8f);
         }
-        (void) slow;
+        const float size = val (space);
+        room.run (l, r, n, 1.1f * std::pow (size, 1.3f), 0.25f + 0.75f * size, 0.5f + 5.5f * size * size, 5200);
+        for (int i = 0; i < n; ++i)
+            for (float* x : { l + i, r + i }) *x = *x * 1.35f / std::sqrt (1 + *x * *x * 1.8f);
     }
 
     struct Start { int note; float velocity; int offset; };
-    struct Owned { int note = 0, owner = -1; };
+    struct Owned { int note = 0, owner = -1; uint32_t id = 0; };
     static constexpr uint32_t kLog = 8192;
-    struct Logged { double at; int note; float velocity; };
+    struct Logged { double at, song; int note; float velocity; };   // beats since the plugin was loaded, and in the project if it was running
+
+    Shelf shelf;
 
     Tone tones[40];
     Held held[8];
@@ -657,10 +773,13 @@ private:
     unsigned lowHeld = 0;
     bool pedal = false;
     int64_t clock = 0;
-    double quarter = 0, free = 0;
+    double quarter = 0, reached = -1.0e9;
+    std::atomic<double> beats { 0 }, tempo { 120 }, barLength { 4 };
+    uint32_t serial = 0, presses = 0;
     float bend = 1, lfo = 0, lfo2 = 0;
-    Ring tape[2], room[4];
-    OnePole damp[4];
+    Ring tape[2];
+    Room room;
+    Svf colouring[2];
     Ctl depth;
     Rng rng;
 };
@@ -668,10 +787,11 @@ private:
 //==============================================================================
 struct SwoonCanvas : Canvas
 {
-    explicit SwoonCanvas (Swoon& s) : Canvas (s), swoon (s), rootBox (s, "root"), scaleBox (s, "scale"), soundBox (s, "sound"), motionBox (s, "motion"), rateBox (s, "rate"), bass (s, "bass", "Bass"),
-        drag (s.info.theme, "Drag what I played", "Drag your chords into the project as MIDI, back to the last long pause.", [&s] { return s.writeMidi(); })
+    explicit SwoonCanvas (Swoon& s) : Canvas (s), swoon (s), rootBox (s, "root"), scaleBox (s, "scale"), soundBox (s, "sound"), motionBox (s, "motion"), rateBox (s, "rate"), octaveBox (s, "octaves"), gateBar (s, "gate"), swingBar (s, "swing"), bass (s, "bass", "Bass"), latched (s, "latch", "Latch"),
+        dragLast (s.info.theme, "Drag last phrase", "Drag only the last thing you played into the project as MIDI: everything since you last lifted your hands for a couple of seconds.", [&s] { return s.played (true); }),
+        dragAll (s.info.theme, "Drag everything", "Drag all of it as MIDI, short pauses included, back to the last time you stopped for four bars.", [&s] { return s.played (false); })
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &rootBox, &scaleBox, &soundBox, &motionBox, &rateBox, &bass, &drag }) addAndMakeVisible (*c);
+        for (auto* c : std::initializer_list<juce::Component*> { &rootBox, &scaleBox, &soundBox, &motionBox, &rateBox, &octaveBox, &gateBar, &swingBar, &bass, &latched, &dragLast, &dragAll }) addAndMakeVisible (*c);
         getProperties().set ("hint", "Click a key to hear its chord. The buttons force a kind of chord, and so do keys C1 to G#1 while you hold them.");
     }
 
@@ -680,15 +800,21 @@ struct SwoonCanvas : Canvas
         auto top = getLocalBounds().reduced (22, 0).withTrimmedTop (12).removeFromTop (26);
         rootBox.setBounds (top.removeFromLeft (92));    top.removeFromLeft (8);
         scaleBox.setBounds (top.removeFromLeft (134));  top.removeFromLeft (8);
-        soundBox.setBounds (top.removeFromLeft (130));  top.removeFromLeft (8);
-        motionBox.setBounds (top.removeFromLeft (112)); top.removeFromLeft (8);
-        rateBox.setBounds (top.removeFromLeft (108));   top.removeFromLeft (8);
+        soundBox.setBounds (top.removeFromLeft (142));  top.removeFromLeft (8);
         bass.setBounds (top.removeFromLeft (58));
-        drag.setBounds (top.removeFromRight (158));
+        dragAll.setBounds (top.removeFromRight (140));  top.removeFromRight (8);
+        dragLast.setBounds (top.removeFromRight (146));
+        auto moves = getLocalBounds().reduced (22, 0).withTrimmedTop (46).removeFromTop (26);
+        motionBox.setBounds (moves.removeFromLeft (150)); moves.removeFromLeft (8);
+        rateBox.setBounds (moves.removeFromLeft (112));   moves.removeFromLeft (8);
+        octaveBox.setBounds (moves.removeFromLeft (106)); moves.removeFromLeft (8);
+        gateBar.setBounds (moves.removeFromLeft (118));   moves.removeFromLeft (8);
+        swingBar.setBounds (moves.removeFromLeft (118));  moves.removeFromLeft (8);
+        latched.setBounds (moves.removeFromLeft (62));
     }
 
-    juce::Rectangle<float> board() const { return getLocalBounds().toFloat().reduced (22, 0).withTrimmedTop (150).withTrimmedBottom (12); }
-    juce::Rectangle<float> button (int i) const { return { 878.0f - 62.0f * (float) (10 - i) + 4, 82, 58, 34 }; }
+    juce::Rectangle<float> board() const { return getLocalBounds().toFloat().reduced (22, 0).withTrimmedTop (184).withTrimmedBottom (12); }
+    juce::Rectangle<float> button (int i) const { return { 878.0f - 62.0f * (float) (10 - i) + 4, 114, 58, 34 }; }
 
     static constexpr int kFirst = 36, kWhites = 35;   // five octaves
     static int white (int i) { static constexpr int w[7] { 0, 2, 4, 5, 7, 9, 11 }; return kFirst + 12 * (i / 7) + w[i % 7]; }
@@ -718,7 +844,7 @@ struct SwoonCanvas : Canvas
         const auto built = last >= 0 ? swoon.build (last, swoon.lowKeys.load()) : Built();
         g.setColour (t.ink);
         g.setFont (serif (46.0f));
-        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 62, 300, 70), juce::Justification::centredLeft);
+        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 94, 300, 70), juce::Justification::centredLeft);
 
         const int forced = (int) swoon.val (shape);
         const unsigned lowKeys = swoon.lowKeys.load();
@@ -768,9 +894,10 @@ struct SwoonCanvas : Canvas
     ~SwoonCanvas() override { swoon.fromWindow = -1; }
 
     Swoon& swoon;
-    Picker rootBox, scaleBox, soundBox, motionBox, rateBox;
-    Switch bass;
-    Handle drag;
+    Picker rootBox, scaleBox, soundBox, motionBox, rateBox, octaveBox;
+    Bar gateBar, swingBar;
+    Switch bass, latched;
+    Handle dragLast, dragAll;
 };
 
 std::unique_ptr<Canvas> Swoon::createCanvas() { return std::make_unique<SwoonCanvas> (*this); }
