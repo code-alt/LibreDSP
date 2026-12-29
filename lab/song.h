@@ -11,8 +11,8 @@ namespace labsong
 using namespace ldsp;
 
 struct Part { char name; int bars; float loud; const Chord* chords; const char* rhythm; bool bright; };
-inline const Chord verseChords[4] { { 9, minor }, { 5, major }, { 0, major }, { 7, major } };     // Am F C G
-inline const Chord chorusChords[4] { { 5, major }, { 7, major }, { 9, minor }, { 4, minor } };    // F G Am Em
+inline const Chord verseChords[4] { { 9, Quality::minor }, { 5, Quality::major }, { 0, Quality::major }, { 7, Quality::major } };     // Am F C G
+inline const Chord chorusChords[4] { { 5, Quality::major }, { 7, Quality::major }, { 9, Quality::minor }, { 4, Quality::minor } };    // F G Am Em
 inline const std::vector<Part>& form()
 {
     static const std::vector<Part> f { { 'i', 4, 0.10f, verseChords, "x---------------", false }, { 'v', 8, 0.22f, verseChords, "x-------x-------", false },

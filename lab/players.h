@@ -62,7 +62,7 @@ void testListening()
                 for (auto& c : view.shape.chords[(size_t) b])
                 {
                     const auto real = labsong::chordAt (b);
-                    right += c.root == real.root && (c.quality == minor || c.quality == minor7) == (real.quality == minor) ? 1 : 0;
+                    right += c.root == real.root && (c.quality == Quality::minor || c.quality == minor7) == (real.quality == Quality::minor) ? 1 : 0;
                 }
             say (right >= bars * 2 * 9 / 10, "Names " + juce::String (right) + " of " + juce::String (bars * 2) + " chords correctly");
         }
