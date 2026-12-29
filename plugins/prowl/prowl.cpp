@@ -36,7 +36,7 @@ Info makeInfo()
         knob ("swing", "Swing", 0, 1, 0, Unit::percent, "Pushes every other sixteenth late, on top of what the style does already."),
         knob ("loose", "Loose", 0, 1, 0.25f, Unit::percent, "A sequencer at zero, a person in the middle."),
         knob ("bite", "Bite", 0, 1, 0.4f, Unit::percent, "Dark and round, or bright and driven."),
-        offPanel (choice ("sound", "Sound", { "Sound: Finger", "Sound: Pick", "Sound: Mellow", "Sound: Upright", "Sound: Fuzz", "Sound: Sub", "Sound: 808", "Sound: Analog", "Sound: Reese", "Notes only" }, 0, "The built-in sounds. Notes go out either way, for any other bass. With the project stopped, or Auto off, your keys play them.")),
+        offPanel (choice ("sound", "Sound", { "Sound: Finger", "Sound: Pick", "Sound: Vintage", "Sound: Upright", "Sound: Fuzz", "Sound: Sub", "Sound: 808", "Sound: Analog", "Sound: Reese", "Notes only" }, 0, "The built-in sounds. Notes go out either way, for any other bass. With the project stopped, or Auto off, your keys play them.")),
         offPanel (noDice (choice ("octave", "Octave", { "Low", "Middle", "High" }, 0, "How low the bass sits."))),
         offPanel (noDice (choice ("key", "Key", keyChoices(), 0, "Listen works it out from the song. Pick one if it gets it wrong."))),
         offPanel (sticky (choice ("notes", "Notes In", { "In: Chords", "In: Kick" }, 0, "What notes sent to Prowl mean while it plays: chords to follow, or a kick drum to play with."))),
@@ -177,11 +177,11 @@ public:
     void add (float* l, float* r, int n, int kind, float bite)
     {
         const bool recorded = kind <= fuzz;
-        const float up = 1.0f - std::exp (-1.0f / (0.002f * (float) sr)), down = 1.0f - std::exp (-1.0f / ((kind == boom ? 0.07f : kind == upright ? 0.10f : kind == reese ? 0.05f : 0.035f) * (float) sr));
-        const float swap = std::exp (-1.0f / (0.006f * (float) sr)), pluckFall = std::exp (-1.0f / ((0.10f + 0.12f * (1 - bite)) * (float) sr));
+        const float up = 1.0f - std::exp (-1.0f / (0.002f * (float) sr)), down = 1.0f - std::exp (-1.0f / ((kind == boom ? 0.07f : kind == upright ? 0.10f : recorded ? 0.045f : kind == reese ? 0.05f : 0.035f) * (float) sr));
+        const float swap = std::exp (-1.0f / (0.012f * (float) sr)), pluckFall = std::exp (-1.0f / ((0.10f + 0.12f * (1 - bite)) * (float) sr));
         const float fade = std::exp (-1.0f / ((kind == boom ? 0.95f : kind == analog ? 2.2f : 30.0f) * (float) sr)), dropFall = std::exp (-1.0f / (0.011f * (float) sr)), clickFall = std::exp (-1.0f / (0.0016f * (float) sr));
-        const float squash = Follower::coef (6, sr), let = Follower::coef (kind == fuzz ? 60.0f : 160.0f, sr);
-        const float open = Svf::coef (kind == mellow ? 500.0f * std::exp2 (4.4f * bite) : 800.0f * std::exp2 (4.5f * bite), sr);
+        const float squash = Follower::coef (kind == fuzz ? 6.0f : 30.0f, sr), let = Follower::coef (kind == fuzz ? 60.0f : 260.0f, sr);   // slow enough to let the pluck through
+        const float open = Svf::coef (std::min (18000.0f, 700.0f * std::exp2 (6.8f * bite) * (0.55f + 0.45f * vel)), sr);   // softer playing is darker
         const float edge = clamp01 ((bite - 0.35f) / 0.65f), push = 1.0f + 5.0f * edge * edge;
         for (int i = 0; i < n; ++i)
         {
@@ -207,7 +207,7 @@ public:
                 x *= 0.55f + 0.45f * vel;
                 // Evens out the strings, the way every recorded bass is.
                 squeeze += (std::fabs (x) > squeeze ? squash : let) * (std::fabs (x) - squeeze);
-                x *= squeeze > 0.10f ? std::pow (squeeze / 0.10f, kind == fuzz ? -0.75f : -0.5f) : 1.0f;
+                x *= squeeze > 0.10f ? std::pow (squeeze / 0.10f, kind == fuzz ? -0.75f : -0.28f) : 1.0f;
                 if (kind == fuzz)
                 {
                     // The lows stay clean. Everything else goes through two overdriven stages and a speaker.
@@ -221,7 +221,7 @@ public:
                 }
                 else
                 {
-                    x = sat[0].tick (x * 2.0f * push) / (2.0f * std::pow (push, 0.7f));
+                    x = sat[0].tick (x * 1.3f * push) / (1.3f * std::pow (push, 0.7f));   // hardly there until Bite passes the middle
                     filter[0].tick (x, open, 1.3f);
                     filter[1].tick (filter[0].lp, Svf::coef (1900, sr), 1.0f);
                     x = 1.5f * (filter[0].lp + 0.6f * edge * filter[1].bp);
@@ -274,7 +274,7 @@ public:
             }
             // How hard it is played, on top of what that does to the tone.
             touch += 0.004f * (0.42f + 0.58f * vel - touch);
-            static constexpr float trims[9] { 1.36f, 1.40f, 1.45f, 1.45f, 0.95f, 0.72f, 0.62f, 0.80f, 0.60f };
+            static constexpr float trims[9] { 0.84f, 0.84f, 0.84f, 0.88f, 0.90f, 0.72f, 0.62f, 0.80f, 0.60f };
             const float low = OnePole::coef (20, sr), g = touch * trims[kind];
             l[i] += dc[0].hp ((x + side) * g, low);
             r[i] += dc[1].hp ((x - side) * g, low);

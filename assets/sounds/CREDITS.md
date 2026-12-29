@@ -8,8 +8,7 @@ Everything here was cut, tuned, levelled and shortened from the recordings below
 | Swoon | Guitar | Martin HD28 by Jeff Learman, in https://github.com/sfzinstruments/Discord-SFZ-GM-Bank | CC0 |
 | Swoon | Grand, Felt, FM Piano, Vibes | Versilian Community Sample Library, https://github.com/sgossner/VCSL | CC0 |
 | Swoon | Strings | VSCO 2 Community Edition by Versilian Studios, https://github.com/sgossner/VSCO-2-CE | CC0 |
-| Prowl | Finger | Growlybass by Karoryfer, https://github.com/sfzinstruments/karoryfer.growlybass | CC0 |
-| Prowl | Pick, Mellow, Fuzz | Black And Blue Basses by Karoryfer, https://github.com/sfzinstruments/karoryfer.black-and-blue-basses | CC0 |
+| Prowl | Finger, Pick, Vintage, Fuzz | Meta Electric Bass, in Meta Open Sound, https://github.com/facebookincubator/Meta-open-sound | CC0 |
 | Prowl | Upright | Meatbass by Karoryfer, https://github.com/sfzinstruments/karoryfer.meatbass | CC0 |
 | Racket | Studio, Big Room, Iron, some of 909 | Big Rusty Drums by Karoryfer, https://github.com/sfzinstruments/karoryfer.big-rusty-drums | CC0 |
 | Racket | Jazz, Dusty, hand percussion | Virtuosity Drums, https://github.com/sfzinstruments/virtuosity_drums | CC0 |

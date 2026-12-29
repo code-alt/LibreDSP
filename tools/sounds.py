@@ -7,19 +7,19 @@ Needs numpy, scipy and soundfile. Recordings come from open libraries at fixed v
 assets/sounds/CREDITS.md) and are kept in build/src. Each result is one Ogg file with all its takes
 in a row, and a text file saying where each one starts:
 
-    start length note layer take gain loopStart loopEnd
+    start length note layer take gain loopStart loopEnd [key]
+
+key is the note it is played for. Without one that is worked out from note, its true pitch.
 
 Layer 0 is the quietest. For drums, note is the General MIDI drum. Gains are applied on playback.
 """
-import concurrent.futures as cf, io, os, sys, urllib.parse, urllib.request
+import concurrent.futures as cf, io, os, sys, urllib.parse, urllib.request, zipfile
 import numpy as np, soundfile as sf
 from scipy.signal import butter, sosfilt, resample_poly, fftconvolve
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE, OUT, SR = os.path.join(ROOT, 'build', 'src', 'files'), os.path.join(ROOT, 'assets', 'sounds'), 44100
 LIBS = {
-    'growly': ('sfzinstruments/karoryfer.growlybass', '4f483268fc66b5a6d5781d421c0d11b8d08d3fc6'),
-    'blue': ('sfzinstruments/karoryfer.black-and-blue-basses', '6e7d674cdb41be7a54dbccb15472401ad01099b9'),
     'meat': ('sfzinstruments/karoryfer.meatbass', 'ac9e859564bda286ab5ec672d00ff1aa2fef2895'),
     'rusty': ('sfzinstruments/karoryfer.big-rusty-drums', 'f07ce00df34a46b6b08375be56fe116cf15782bc'),
     'swirly': ('sfzinstruments/karoryfer.swirly-drums', 'c40dafe0011cb2e54c0c220ff0fa308a11fc60f5'),
@@ -156,10 +156,38 @@ def bass(name, lib, notes, layers, path, shift, takes=2, seconds=4.5, shape=None
                 loud = np.sqrt((x[int(.02 * SR):int(.35 * SR)] ** 2).mean()); p.add(x, note, li, r - 1, 0.20 / loud)
     print('    tuning corrected by %.0f to %.0f cents' % (min(report), max(report))); p.save()
 
+JAZZ = 'https://github.com/facebookincubator/Meta-open-sound/releases/download/meta-electric-bass-v1.0.0/meta-open-sound-meta-electric-bass-wav.zip'
+def grounded(x, hz, want=-6, most=8):
+    """Lifts the fundamental to the same share of every note. Pickups catch some notes' far better than others'."""
+    m = x[:SR // 2, 0]; power = np.abs(np.fft.rfft(m * np.hanning(len(m)))) ** 2; f = np.fft.rfftfreq(len(m), 1 / SR)
+    share = 10 * np.log10(power[(f > hz * .8) & (f < hz * 1.2)].sum() / power.sum() + 1e-9)
+    return bell(x, hz, float(np.clip(want - share, 0, most)), 1.8)
+
+def jazz_bass(name, style, shape=None, seconds=5.5):
+    """Every fret of a Jazz Bass through a studio preamp and a miked amp."""
+    zipped = os.path.join(ROOT, 'build', 'src', 'meta', 'wav.zip')
+    if not os.path.exists(zipped): os.makedirs(os.path.dirname(zipped), exist_ok=True); urllib.request.urlretrieve(JAZZ, zipped + '.part'); os.replace(zipped + '.part', zipped)
+    z = zipfile.ZipFile(zipped); files = {os.path.basename(n): n for n in z.namelist()}
+    p = Pack(name, 1, .5); lone = []; names = 'C Cs D Ds E F Fs G Gs A As B'.split(); open_strings = {'E': 28, 'A': 33, 'D': 38, 'G': 43}; at = {}; report = []
+    def play(string, n):
+        f = files['INSBassElectric_String%s_%s_%s%d_01.wav' % (string, style, names[n % 12], n // 12 - 1)]; x, sr = sf.read(io.BytesIO(z.read(f)), always_2d=True); x = mono(x)
+        g = np.gcd(sr, SR); x = resample_poly(x, SR // g, sr // g, axis=0); x = fade(trim(filt(x, 'highpass', 20), -40), seconds, 2.0)
+        note = 69 + 12 * np.log2(pitch_of(x, n) / 440); note = note if abs(note - n) < .35 else n; x = grounded(x, 440 * 2 ** ((note - 69) / 12)); x = shape(x) if shape else x; report.append((note - n) * 100)
+        loud = np.sqrt((x[int(.02 * SR):int(.35 * SR)] ** 2).mean()); return x, note, 0.20 / loud
+    for n in range(28, 56):
+        # The lowest string within easy reach first, then the same note on the next string down as a second take.
+        reach = [s for s, o in open_strings.items() if o <= n <= o + 12]; first = [s for s in reach if n - open_strings[s] <= 4] or reach[-1:]; first = first[-1]; others = [s for s in reach if s != first]
+        for take, s in enumerate([first] + others[-1:]): x, note, g = play(s, n); p.add(x, note, 0, take, g); p.rows[-1] += ' %d' % n; at.setdefault(n, p.rows[-1])
+        if not others: lone.append(n)
+    # Low notes exist on one string only. There the next fret up, a semitone slower, stands in as the second take.
+    for n in lone:
+        r = at[n + 1 if n < 55 else n - 1].split(); r[4], r[8] = '1', str(n); p.rows.append(' '.join(r))
+    print('    tuning corrected by %.0f to %.0f cents' % (min(report), max(report))); p.save()
+
 BASS = {
-    'finger': lambda: bass('finger', 'growly', 'db2 e2 gb2 a2 c3 eb3 gb3 a3 c4 eb4 gb4'.split(), ['p', 'f', 'ff'], lambda n, l, r: 'sustain/%s_%s_rr%d.wav' % (n, l, 2 * r - 1), -12),
-    'pick': lambda: bass('pick', 'blue', 'b1 d2 f2 ab2 b2 d3 f3 ab3 b3 d4 f4'.split(), ['f', 'ff'], lambda n, l, r: 'Samples/babyblue/reg/babyblue_%s_%s_rr%d.wav' % (n, l, r), -12),
-    'mellow': lambda: bass('mellow', 'blue', 'b1 d2 f2 ab2 b2 d3 f3 ab3 b3 d4 f4'.split(), ['p', 'mf', 'f'], lambda n, l, r: 'Samples/darkblack/reg/darkblack_%s_%s_rr%d.wav' % (n, l, r), -12),
+    'finger': lambda: jazz_bass('finger', 'Finger', lambda x: bell(bell(x, 1000, 3.5, .7), 2800, 5, .7)),
+    'pick': lambda: jazz_bass('pick', 'Pick'),
+    'mellow': lambda: jazz_bass('mellow', 'Vintage'),
     'upright': lambda: bass('upright', 'meat', 'c1 eb1 gb1 a1 c2 eb2 gb2 a2 c3 eb3'.split(), ['vl1', 'vl2', 'vl4'], lambda n, l, r: 'Samples/pizz/%s_%s_rr%d.wav' % (n, l, r), 0),
 }
 

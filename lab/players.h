@@ -306,12 +306,12 @@ void testHands()
     auto numbers = [] (const std::vector<Note>& notes) { std::vector<int> v; for (auto& n : starts (notes)) v.push_back (n.message.getNoteNumber()); std::sort (v.begin(), v.end()); return v; };
     const std::vector<Setting> bare { { "strum", 0 }, { "strange", 0 }, { "bass", 0 }, { "open", 0 }, { "smooth", 0 } };
     {
-        enum { maj = 36, min, sus, dim, aug, six, seven, maj7, nine, eleven };
+        enum { maj = 24, min, sus2, sus4, dim, aug, six, seven, maj7, nine, eleven };
         struct Case { std::vector<int> held; int key; std::vector<int> want; };
-        const Case cases[] { { {}, 60, { 60, 64, 67 } }, { {}, 62, { 62, 65, 69 } }, { {}, 71, { 71, 74, 77 } }, { { min }, 60, { 60, 63, 67 } }, { { maj }, 62, { 62, 66, 69 } }, { { sus }, 60, { 60, 65, 67 } },
+        const Case cases[] { { {}, 60, { 60, 64, 67 } }, { {}, 62, { 62, 65, 69 } }, { {}, 71, { 71, 74, 77 } }, { { min }, 60, { 60, 63, 67 } }, { { maj }, 62, { 62, 66, 69 } }, { { sus4 }, 60, { 60, 65, 67 } }, { { sus2 }, 60, { 60, 62, 67 } }, { { sus2, seven }, 60, { 60, 62, 67, 70 } },
                              { { dim, seven }, 60, { 60, 63, 66, 69 } }, { { aug }, 60, { 60, 64, 68 } }, { { seven }, 60, { 60, 64, 67, 70 } }, { { maj7 }, 60, { 60, 64, 67, 71 } }, { { min, maj7 }, 60, { 60, 63, 67, 71 } },
                              { { nine }, 60, { 60, 64, 67, 71, 74 } }, { { nine }, 67, { 67, 71, 74, 77, 81 } }, { { nine }, 64, { 64, 67, 71, 74, 78 } }, { { min, nine }, 60, { 60, 63, 67, 70, 74 } }, { { six, nine }, 60, { 60, 64, 67, 69, 74 } },
-                             { { sus, seven }, 67, { 67, 72, 74, 77 } }, { { eleven }, 67, { 67, 74, 77, 81, 84 } }, { { eleven }, 62, { 62, 65, 72, 76, 79 } }, { { min, eleven }, 60, { 60, 63, 70, 74, 77 } }, { { six, seven }, 60, { 60, 64, 67, 70, 81 } } };
+                             { { maj7 }, 62, { 62, 66, 69, 73 } }, { { maj7 }, 71, { 71, 75, 78, 82 } }, { { min, maj7 }, 62, { 62, 65, 69, 73 } }, { { seven }, 62, { 62, 65, 69, 72 } }, { { sus4, seven }, 67, { 67, 72, 74, 77 } }, { { eleven }, 67, { 67, 74, 77, 81, 84 } }, { { eleven }, 62, { 62, 65, 72, 76, 79 } }, { { min, eleven }, 60, { 60, 63, 70, 74, 77 } }, { { six, seven }, 60, { 60, 64, 67, 70, 81 } } };
         int right = 0, all = 0;
         for (auto& c : cases)
         {
@@ -335,7 +335,7 @@ void testHands()
         Head head;
         set (*p, bare);
         start (*p, head, 48000, 256);
-        const auto sent = play (*p, head, 96000, { on (1000, 60), on (20000, 37), on (30000, 42), off (40000, 37), off (41000, 42), off (60000, 60), on (70000, 60), off (80000, 60) });
+        const auto sent = play (*p, head, 96000, { on (1000, 60), on (20000, 25), on (30000, 31), off (40000, 25), off (41000, 31), off (60000, 60), on (70000, 60), off (80000, 60) });
         std::vector<int> order;
         for (auto& n : starts (sent)) order.push_back (n.message.getNoteNumber());
         const std::vector<int> want { 60, 64, 67, 63, 70, 60, 64, 67 };
@@ -346,7 +346,7 @@ void testHands()
         q->setParam ("colour", 0);
         Head other;
         start (*q, other, 48000, 256);
-        say (numbers (play (*q, other, 12000, { on (1000, 38) })) == std::vector<int> { 38, 41, 45 }, "Swoon: with Auto Chords the lowest keys are ordinary keys");
+        say (numbers (play (*q, other, 12000, { on (1000, 26) })) == std::vector<int> { 26, 29, 33 }, "Swoon: with Auto Chords the lowest keys are ordinary keys");
     }
     for (float turning : { 0.0f, 0.5f, 1.0f })
         for (float open : { 0.0f, 0.3f, 0.7f })
@@ -625,6 +625,8 @@ void testInstruments()
                         for (auto& n : starts (sent)) played << "-" << n.message.getNoteNumber();
                         save (a, 48000, juce::File::getCurrentWorkingDirectory().getChildFile ("build/dump/" + juce::String (k) + played + ".wav"));
                     }
+                    if (name == "Prowl" && juce::SystemStats::getEnvironmentVariable ("LAB_DUMP", {}).isNotEmpty())
+                        save (a, 48000, juce::File::getCurrentWorkingDirectory().getChildFile ("build/dump/prowl/" + juce::String (k) + "-" + juce::String (note) + "-" + juce::String (hard) + ".wav"));
                     int begins = 0;
                     const float top = peakOf (a) * 0.15f;
                     while (begins < a.getNumSamples() && std::fabs (a.getSample (0, begins)) < top) ++begins;

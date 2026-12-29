@@ -12,11 +12,11 @@ using namespace ldsp;
 enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, space, root, scale, sound, motion, rate, octaves, hold, swing, latch, shape, bassNote, keyMode };
 enum { rhodes, grand, felt, fm, guitar, vibes, strings, organ, pad, pluck, notesOnly };   // up to strings: recordings
 enum { together, strumDown, arpUp, arpDown, arpUpDown, arpOutside, arpThumb, arpWander, pulse, offbeats };
-constexpr int kMost = 12, kModes = 10;   // ten keys that change the chord instead of playing one: five kinds of chord, then five extensions
+constexpr int kMost = 12, kModes = 11;   // keys that change the chord instead of playing one: six kinds of chord, then five extensions
 
 const int scales[7][7] { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 } };
 const double rates[10] { 2, 1, 2.0 / 3, 0.75, 0.5, 1.0 / 3, 0.375, 0.25, 1.0 / 6, 0.125 };
-const char* const shapeNames[kModes + 1] { "Auto", "Major", "Minor", "Sus", "Dim", "Aug", "6", "7", "Maj7", "9", "11" };
+const char* const shapeNames[kModes + 1] { "Auto", "Major", "Minor", "Sus2", "Sus4", "Dim", "Aug", "6", "7", "Maj7", "9", "11" };
 
 Info makeInfo()
 {
@@ -51,7 +51,7 @@ Info makeInfo()
         offPanel (sticky (toggle ("latch", "Latch", false, "Keeps the chord going after you let go, until you play the next one."))),
         offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, kModes + 1), 0, "Force a kind of chord."))),
         offPanel (toggle ("bass", "Bass", true, "Adds the root down low.")),
-        offPanel (sticky (choice ("keys", "Keys", { "Auto Chords", "Hold: Low", "Hold: Middle", "Hold: Lowest" }, 1, "Hold: your keys play plain chords, and ten marked keys change them while held: Minor and 9 together is a minor ninth. Auto Chords: every key picks its own."))),
+        offPanel (sticky (choice ("keys", "Keys", { "Auto Chords", "Hold: Low", "Hold: Middle", "Hold: High" }, 1, "Hold: your keys play plain chords, and the marked keys change them while held: Minor and 9 together is a minor ninth. Auto Chords: every key picks its own."))),
     };
     i.presets = {
         { "Rhodes Chords", {}, "Everyday" },
@@ -141,14 +141,15 @@ Built chordFor (int note, int key, int mode, float rich, float odd, int forced, 
         {
             case 1: third = 4; fifth = 7; if (seventh == 9) seventh = 11; ninth = 14; eleventh = 18; break;
             case 2: third = 3; fifth = 7; seventh = 10; ninth = 14; eleventh = 17; break;
-            case 3: third = 5; fifth = 7; if (seventh == 9) seventh = 10; ninth = 14; eleventh = 21; break;
-            case 4: third = 3; fifth = 6; seventh = 9; ninth = 14; break;
-            case 5: third = 4; fifth = 8; seventh = 10; ninth = 14; eleventh = 18; break;
-            case 6: sixth = true; extra = std::min (extra, 1); break;
-            case 7: seventh = fifth == 6 ? 9 : 10; extra = 1; break;
-            case 8: seventh = 11; extra = 1; break;
-            case 9: extra = 2; break;
-            case 10: extra = 3; break;
+            case 3: third = 2; fifth = 7; if (seventh == 9) seventh = 10; ninth = 14; eleventh = 21; break;
+            case 4: third = 5; fifth = 7; if (seventh == 9) seventh = 10; ninth = 14; eleventh = 21; break;
+            case 5: third = 3; fifth = 6; seventh = 9; ninth = 14; break;
+            case 6: third = 4; fifth = 8; seventh = 10; ninth = 14; eleventh = 18; break;
+            case 7: sixth = true; extra = std::min (extra, 1); break;
+            case 8: seventh = fifth == 6 ? 9 : 10; extra = 1; break;
+            case 9: seventh = 11; extra = 1; break;
+            case 10: extra = 2; break;
+            case 11: extra = 3; break;
         }
     };
     if (forced > 0) force (forced);
@@ -156,7 +157,14 @@ Built chordFor (int note, int key, int mode, float rich, float odd, int forced, 
 
     // Extensions add up: 7 and 9 is a ninth, 6 and 7 is a thirteenth, and an eleventh brings the ninth along.
     enum { ext6 = 1, ext7 = 2, extMaj7 = 4, ext9 = 8, ext11 = 16 };
-    const unsigned asked = lowKeys >> 5 | (forced > 5 ? 1u << (forced - 6) : 0u);
+    const unsigned asked = lowKeys >> 6 | (forced > 6 ? 1u << (forced - 7) : 0u);
+    auto insisted = [&] (int which) { return forced == which || (lowKeys >> (which - 1) & 1u) != 0; };
+    if (third == 3 && ! insisted (2) && ! insisted (5))
+    {
+        // Maj7 means a major seventh chord, even where the key has a minor one. Only Minor and Maj7 together make the film noir one.
+        if ((asked & extMaj7) != 0) { third = 4; fifth = 7; }
+        else if (asked != 0 && seventh == 11) seventh = 10;
+    }
     const bool thirteen = (asked & ext6) != 0 && (asked & (ext7 | extMaj7)) != 0, eleven = (asked & ext11) != 0;
     bool noThird = false;
     if (asked != 0) extra = eleven ? 3 : (asked & ext9) != 0 ? 2 : (asked & ext6) != 0 ? std::min (extra, 1) : 1;
@@ -205,7 +213,7 @@ juce::String Built::name() const
         else if (any (9)) n << (has[14] ? "6/9" : "6");
         else if (has[14]) n << "add9";
         if (has[18] && majorThird) n << "#11";
-        if (! minorThird && ! majorThird && ! has[17]) n << (any (5) ? "sus" : "5");
+        if (! minorThird && ! majorThird && ! has[17]) n << (any (5) ? "sus4" : has[2] ? "sus2" : "5");
         if (sharp) n << "+";
     }
     return n;
@@ -421,7 +429,7 @@ public:
     std::atomic<unsigned> lowKeys { 0 }, lastMods { 0 };
     std::atomic<bool> lastPlain { false };
 
-    int firstMode() const { static constexpr int at[4] { -1, 36, 48, 24 }; return at[(int) val (keyMode)]; }   // the lowest of the held keys
+    int firstMode() const { static constexpr int at[4] { -1, 24, 36, 48 }; return at[(int) val (keyMode)]; }   // the lowest of the held keys
     Built build (int note, unsigned mods, bool plain) const { return chordFor (note, (int) val (root), (int) val (scale), plain ? 0.0f : val (colour), val (strange), (int) val (shape), mods); }
 
     // What has been played, as a MIDI file: the last phrase only, or everything since the last long pause.
@@ -855,7 +863,7 @@ private:
     std::atomic<uint32_t> logged { 0 };
     int counts[128] {}, last[kMost] {}, lastCount = 0, starts = 0, mouseKey = -1;
     unsigned lowHeld = 0;
-    int modeNote[kModes] { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, modesFrom = -2, lastPressed = -1;
+    int modeNote[kModes] { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, modesFrom = -2, lastPressed = -1;
     bool pedal = false;
     int64_t clock = 0;
     double quarter = 0, reached = -1.0e9;
@@ -900,10 +908,10 @@ struct SwoonCanvas : Canvas
     }
 
     juce::Rectangle<float> board() const { return getLocalBounds().toFloat().reduced (22, 0).withTrimmedTop (184).withTrimmedBottom (12); }
-    juce::Rectangle<float> button (int i) const { return { 878.0f - 56.0f * (float) (kModes + 1 - i) + 4, 114, 52, 34 }; }
+    juce::Rectangle<float> button (int i) const { return { 878.0f - 52.0f * (float) (kModes + 1 - i) + 4, 114, 48, 34 }; }
     int modeAt (int note) const { const int from = swoon.firstMode(), k = note - from; return from >= 0 && k >= 0 && k < kModes ? k : -1; }
 
-    static constexpr int kFirst = 36, kWhites = 35;   // five octaves
+    static constexpr int kFirst = 24, kWhites = 42;   // six octaves
     static int white (int i) { static constexpr int w[7] { 0, 2, 4, 5, 7, 9, 11 }; return kFirst + 12 * (i / 7) + w[i % 7]; }
     static bool isBlack (int n) { const int p = n % 12; return p == 1 || p == 3 || p == 6 || p == 8 || p == 10; }
     juce::Rectangle<float> keyArea (int n) const
@@ -931,7 +939,7 @@ struct SwoonCanvas : Canvas
         const auto built = last >= 0 ? swoon.build (last, swoon.lastMods.load(), swoon.lastPlain.load()) : Built();
         g.setColour (t.ink);
         g.setFont (serif (46.0f));
-        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 94, 238, 70), juce::Justification::centredLeft);
+        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 94, 232, 70), juce::Justification::centredLeft);
 
         const int forced = (int) swoon.val (shape);
         const unsigned lowKeys = swoon.lowKeys.load();

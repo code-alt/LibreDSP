@@ -807,7 +807,7 @@ void shots (const juce::File& folder, const juce::String& only, int preset)
             a = more;
         }
         if (p->getName() == "Lilt") a = labsong::makeVoice (48000, { 60, 62, 64, 67, 65, 64, 62, 64 }, 0.55);
-        if (p->getName() == "Swoon") notes = { { 100, juce::MidiMessage::noteOn (1, 37, 0.8f) }, { 200, juce::MidiMessage::noteOn (1, 44, 0.8f) }, { 300, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
+        if (p->getName() == "Swoon") notes = { { 100, juce::MidiMessage::noteOn (1, 25, 0.8f) }, { 200, juce::MidiMessage::noteOn (1, 33, 0.8f) }, { 300, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
         // Pictures that scroll need to be looked at while it plays.
         for (int pos = 0; pos < a.getNumSamples(); pos += 1600)
         {

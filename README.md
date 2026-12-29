@@ -49,7 +49,7 @@ They work out the key, chords, energy, style and sections from the audio.
 
 ## Swoon
 
-- With Keys on Hold, your keyboard plays plain chords from the key you're in. Ten marked keys, from the C at the left edge of a 49-key or 61-key keyboard, change the chord while you hold them: Major, Minor, Sus, Dim and Aug, then 6, 7, Maj7, 9 and 11. Hold several to add them up, before or after the chord. Hold: Middle moves them up an octave for smaller keyboards.
+- With Keys on Hold, your keyboard plays plain chords from the key you're in. Eleven marked keys, from MIDI note 24 up, change the chord while you hold them: Major, Minor, Sus2, Sus4, Dim and Aug, then 6, 7, Maj7, 9 and 11. Hold several to add them up, before or after the chord. On a 49-key or 61-key keyboard, shift down an octave to reach them, or choose Hold: Middle, which starts at note 36. Hold: High starts at 48.
 - With Keys on Auto Chords there is nothing to hold, and Colour decides how rich the chords are. The keyboard in the window always works this way, along with the buttons above it.
 - Inversions at zero builds every chord up from the key you press. Turned up, chords turn over so your hands move less. A jump of more than a fifth always goes where you went.
 - Arps and pulses follow the project's beat, or start with your first note when it is stopped. Gate sets how long each step lasts. With Bass on, the root rings underneath instead of joining the arp.

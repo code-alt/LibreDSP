@@ -33,20 +33,20 @@ static std::shared_ptr<const Pack> decode (FindSound find, const juce::String& n
     {
         const auto v = juce::StringArray::fromTokens (row, " ", "");
         if (v.size() < 8) continue;
-        const Take t { v[0].getIntValue(), v[1].getIntValue(), v[2].getFloatValue(), v[3].getIntValue(), v[5].getFloatValue(), v[6].getIntValue(), v[7].getIntValue() };
+        const Take t { v[0].getIntValue(), v[1].getIntValue(), v[2].getFloatValue(), v[3].getIntValue(), v[5].getFloatValue(), v[6].getIntValue(), v[7].getIntValue(), v.size() > 8 ? v[8].getFloatValue() : v[2].getFloatValue() };
         if (t.start >= 0 && t.length > 8 && t.start + t.length <= length) pack->takes.push_back (t);
     }
     if (pack->takes.empty()) { jassertfalse; return {}; }
 
     // Takes of one note are a few cents apart. Anything further is the next note.
-    std::stable_sort (pack->takes.begin(), pack->takes.end(), [] (auto& a, auto& b) { return a.note < b.note; });
+    std::stable_sort (pack->takes.begin(), pack->takes.end(), [] (auto& a, auto& b) { return a.key < b.key; });
     for (size_t from = 0; from < pack->takes.size();)
     {
         size_t to = from + 1;
-        while (to < pack->takes.size() && pack->takes[to].note - pack->takes[to - 1].note < 0.8f) ++to;
+        while (to < pack->takes.size() && pack->takes[to].key - pack->takes[to - 1].key < 0.8f) ++to;
         std::stable_sort (pack->takes.begin() + (long) from, pack->takes.begin() + (long) to, [] (auto& a, auto& b) { return a.layer < b.layer; });
         Pack::Zone zone;
-        zone.note = pack->takes[from].note;
+        zone.note = pack->takes[from].key;
         for (size_t i = from; i < to; ++i)
         {
             if (i == from || pack->takes[i].layer != pack->takes[i - 1].layer) zone.layers.push_back ({ (int) i, 0 });

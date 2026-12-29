@@ -15,6 +15,7 @@ struct Take
     int layer = 0;              // 0 is the quietest
     float gain = 1;
     int loopStart = 0, loopEnd = 0;   // from the start of the take; no loop if equal
+    float key = 0;              // the note it is played for
 };
 
 struct Pack
