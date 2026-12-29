@@ -51,7 +51,7 @@ Info makeInfo()
         offPanel (sticky (toggle ("latch", "Latch", false, "Keeps the chord going after you let go, until you play the next one."))),
         offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, kModes + 1), 0, "Force a kind of chord."))),
         offPanel (toggle ("bass", "Bass", true, "Adds the root down low.")),
-        offPanel (sticky (choice ("keys", "Keys", { "Auto Chords", "Hold: Low", "Hold: Middle", "Hold: High" }, 1, "Hold: your keys play plain chords, and the marked keys change them while held: Minor and 9 together is a minor ninth. Auto Chords: every key picks its own."))),
+        offPanel (sticky (choice ("keys", "Keys", { "Auto Chords", "Hold: Low", "Hold: Middle", "Hold: High" }, 1, "Hold: your keys play plain chords, and the marked keys change them while held: Minor and 9 together is a minor ninth. Auto Chords: every key picks its own. Keys below the marked ones, or below the lowest C, do nothing."))),
     };
     i.presets = {
         { "Rhodes Chords", {}, "Everyday" },
@@ -538,7 +538,8 @@ private:
         if (m.isNoteOn())
         {
             const int from = firstMode(), k = m.getNoteNumber() - from;
-            if (from >= 0 && k >= 0 && k < kModes)
+            if (m.getNoteNumber() < std::max (from, 24)) return;   // the few keys left of the marked ones on a big keyboard, ignored with Auto Chords too
+            if (from >= 0 && k < kModes)
             {
                 modeNote[k] = m.getNoteNumber();
                 lowHeld |= 1u << k;

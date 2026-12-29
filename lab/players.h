@@ -340,6 +340,19 @@ void testHands()
         for (auto& n : starts (sent)) order.push_back (n.message.getNoteNumber());
         const std::vector<int> want { 60, 64, 67, 63, 70, 60, 64, 67 };
         say (order == want && balanced (sent), "Swoon: a key held late changes only the notes that differ, and letting go of it leaves the chord alone");
+        for (int mode : { 0, 1, 2, 3 })
+        {
+            auto r = makeOne ("Swoon");
+            set (*r, bare);
+            r->setParam ("keys", (float) mode);
+            r->setParam ("colour", 0);
+            Head third;
+            start (*r, third, 48000, 256);
+            const int below = 12 + 12 * std::max (1, mode) - 1;
+            const auto quiet = play (*r, third, 24000, { on (1000, 21), on (2000, below - 1), on (3000, below), off (6000, 21), off (7000, below - 1), off (8000, below) });
+            const auto held = numbers (play (*r, third, 24000, { on (1000, below), on (3000, 72), off (9000, below), off (12000, 72) }));
+            say (quiet.empty() && held == std::vector<int> { 72, 76, 79 }, "Swoon: Keys setting " + juce::String (mode) + ", notes from " + juce::String (below) + " down do nothing");
+        }
         auto q = makeOne ("Swoon");
         set (*q, bare);
         q->setParam ("keys", 0);
