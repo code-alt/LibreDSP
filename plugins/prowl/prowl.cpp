@@ -135,7 +135,7 @@ public:
         for (auto& f : filter) f.reset();
         for (auto& s : sat) s.reset();
         lows = highs = dc[0] = dc[1] = sideCut = {};
-        env = pluck = amp = drop = click = squeeze = 0;
+        env = pluck = amp = drop = click = squeeze = punch = swell = 0;
         p1 = p2 = p3 = drift = 0;
         held = false;
         note = target = 40;
@@ -166,7 +166,7 @@ public:
         if (! legato)
         {
             if (amp < 0.02f) touch = 0.42f + 0.58f * vel;
-            pluck = env = drop = 1;
+            pluck = env = drop = punch = 1;
             click = kind == boom ? 1.0f : 0.0f;
             if (kind == sub || kind == boom) { if (amp < 0.02f) p1 = 0; }
         }
@@ -179,7 +179,7 @@ public:
         const bool recorded = kind <= fuzz;
         const float up = 1.0f - std::exp (-1.0f / (0.002f * (float) sr)), down = 1.0f - std::exp (-1.0f / ((kind == boom ? 0.07f : kind == upright ? 0.10f : recorded ? 0.045f : kind == reese ? 0.05f : 0.035f) * (float) sr));
         const float swap = std::exp (-1.0f / (0.012f * (float) sr)), pluckFall = std::exp (-1.0f / ((0.10f + 0.12f * (1 - bite)) * (float) sr));
-        const float fade = std::exp (-1.0f / ((kind == boom ? 0.95f : kind == analog ? 2.2f : 30.0f) * (float) sr)), dropFall = std::exp (-1.0f / (0.011f * (float) sr)), clickFall = std::exp (-1.0f / (0.0016f * (float) sr));
+        const float fade = std::exp (-1.0f / ((kind == boom ? 1.0f : kind == analog ? 2.2f : 30.0f) * (float) sr)), dropFall = std::exp (-1.0f / (0.011f * (float) sr)), clickFall = std::exp (-1.0f / (0.0024f * (float) sr)), punchFall = std::exp (-1.0f / (0.045f * (float) sr)), soften = OnePole::coef (180, sr);
         const float squash = Follower::coef (kind == fuzz ? 6.0f : 30.0f, sr), let = Follower::coef (kind == fuzz ? 60.0f : 260.0f, sr);   // slow enough to let the pluck through
         const float open = Svf::coef (std::min (18000.0f, 700.0f * std::exp2 (6.8f * bite) * (0.55f + 0.45f * vel)), sr);   // softer playing is darker
         const float edge = clamp01 ((bite - 0.35f) / 0.65f), push = 1.0f + 5.0f * edge * edge;
@@ -192,6 +192,7 @@ public:
             pluck *= pluckFall;
             drop *= dropFall;
             click *= clickFall;
+            punch *= punchFall;
             drift += 0.23f / (float) sr; drift -= std::floor (drift);
             float x = 0, side = 0;
             if (recorded)
@@ -238,13 +239,13 @@ public:
                 }
                 case boom:
                 {
-                    advance (p1, inc * (1.0f + 3.2f * drop));
-                    x = std::sin (kTau * p1) * amp * env * (0.75f + 0.25f * vel);
-                    x += click * highs.lp (rng.bi(), OnePole::coef (2600, sr)) * 0.5f * vel;
-                    const float hard = 1.15f + 6.0f * bite * bite;
-                    x = sat[0].tick (x * hard + 0.12f * bite) - 0.12f * bite;
-                    filter[0].tick (x, Svf::coef (1200 + 5000 * bite, sr), 1.3f);
-                    x = 0.72f * filter[0].lp;
+                    // A drum: it drops into the note, hits, then rings away. The note itself stays clean, and
+                    // the overdrive sits on top of it, so it can be heard on small speakers without losing weight.
+                    advance (p1, inc * (1.0f + 3.6f * drop + 0.07f * punch));
+                    swell += soften * (env * (1.0f + 0.75f * punch) - swell);
+                    const float body = std::sin (kTau * p1) * amp * swell * (0.75f + 0.25f * vel), bias = 0.35f;
+                    const float grit = lows.hp (sat[0].tick (body * (1.8f + 7.0f * bite * bite) + bias), OnePole::coef (3.0f * f, sr));                    filter[0].tick (grit, Svf::coef (900 + 5000 * bite, sr), 1.2f);
+                    x = 0.74f * body + (0.30f + 0.75f * bite) * filter[0].lp + click * highs.lp (rng.bi(), OnePole::coef (3200, sr)) * (0.25f + 0.5f * bite) * vel;
                     break;
                 }
                 case analog:
@@ -274,7 +275,7 @@ public:
             }
             // How hard it is played, on top of what that does to the tone.
             touch += 0.004f * (0.42f + 0.58f * vel - touch);
-            static constexpr float trims[9] { 0.84f, 0.84f, 0.84f, 0.88f, 0.90f, 0.72f, 0.62f, 0.80f, 0.60f };
+            static constexpr float trims[9] { 0.84f, 0.84f, 0.84f, 0.88f, 0.90f, 0.72f, 0.54f, 0.80f, 0.60f };
             const float low = OnePole::coef (20, sr), g = touch * trims[kind];
             l[i] += dc[0].hp ((x + side) * g, low);
             r[i] += dc[1].hp ((x - side) * g, low);
@@ -301,7 +302,7 @@ private:
     OnePole lows, highs, dc[2], sideCut;
     Sat sat[2];
     Rng rng;
-    float note = 40, target = 40, step = 1, vel = 0, env = 0, pluck = 0, amp = 0, drop = 0, click = 0, squeeze = 0, touch = 1, p1 = 0, p2 = 0, p3 = 0, drift = 0;
+    float note = 40, target = 40, step = 1, vel = 0, env = 0, pluck = 0, amp = 0, drop = 0, click = 0, squeeze = 0, punch = 0, swell = 0, touch = 1, p1 = 0, p2 = 0, p3 = 0, drift = 0;
     bool held = false;
 };
 

@@ -142,26 +142,11 @@ def midi(name, shift=0):
     return v + 12 * (int(rest) + 1) + shift
 
 #==============================================================================
-def bass(name, lib, notes, layers, path, shift, takes=2, seconds=4.5, shape=None):
-    want = [(lib, path(n, l, r)) for n in notes for l in layers for r in range(1, takes + 1)]; fetch(want)
-    p = Pack(name, 1, 0.42); report = []
-    for n in notes:
-        for li, l in enumerate(layers):
-            for r in range(1, takes + 1):
-                x = filt(mono(load(lib, path(n, l, r), seconds + 1)), 'highpass', 24)
-                if shape: x = shape(x)
-                x = fade(trim(x, -34), seconds, 1.2)
-                g = midi(n, shift); hz = pitch_of(x, g); note = 69 + 12 * np.log2(hz / 440); report.append((note - g) * 100)
-                # Every note and take as loud as the next; how hard it was played stays in the tone.
-                loud = np.sqrt((x[int(.02 * SR):int(.35 * SR)] ** 2).mean()); p.add(x, note, li, r - 1, 0.20 / loud)
-    print('    tuning corrected by %.0f to %.0f cents' % (min(report), max(report))); p.save()
-
-JAZZ = 'https://github.com/facebookincubator/Meta-open-sound/releases/download/meta-electric-bass-v1.0.0/meta-open-sound-meta-electric-bass-wav.zip'
-def grounded(x, hz, want=-6, most=8):
+def grounded(x, hz, want=-6, most=8, least=0):
     """Lifts the fundamental to the same share of every note. Pickups catch some notes' far better than others'."""
     m = x[:SR // 2, 0]; power = np.abs(np.fft.rfft(m * np.hanning(len(m)))) ** 2; f = np.fft.rfftfreq(len(m), 1 / SR)
     share = 10 * np.log10(power[(f > hz * .8) & (f < hz * 1.2)].sum() / power.sum() + 1e-9)
-    return bell(x, hz, float(np.clip(want - share, 0, most)), 1.8)
+    return bell(x, hz, float(np.clip(want - share, -least, most)), 1.8)
 
 def jazz_bass(name, style, shape=None, seconds=5.5):
     """Every fret of a Jazz Bass through a studio preamp and a miked amp."""
@@ -184,11 +169,38 @@ def jazz_bass(name, style, shape=None, seconds=5.5):
         r = at[n + 1 if n < 55 else n - 1].split(); r[4], r[8] = '1', str(n); p.rows.append(' '.join(r))
     print('    tuning corrected by %.0f to %.0f cents' % (min(report), max(report))); p.save()
 
+BANDS = ((400, .9), (900, .9), (1900, .9))
+def upright_bass():
+    """One double bass, with the jumps in tone and attack between neighbouring notes evened out."""
+    notes, layers = 'c1 eb1 gb1 a1 c2 eb2 gb2 a2 c3 eb3'.split(), ['vl1', 'vl2', 'vl3', 'vl4']; path = lambda n, l, r: 'Samples/pizz/%s_%s_rr%d.wav' % (n, l, r)
+    fetch([('meat', path(n, l, r)) for n in notes for l in layers for r in (1, 2, 3)]); p = Pack('upright', 1, .45); report = []
+    # A small wooden room, quiet and without any lows.
+    m = int(.22 * SR); room = np.random.default_rng(3).standard_normal((m, 1)) * np.exp(-np.arange(m) / (.045 * SR))[:, None]; room[:int(.006 * SR)] = 0
+    room = filt(filt(room, 'highpass', 220), 'lowpass', 3800); room /= np.sqrt((room ** 2).sum())
+    def shares(x):
+        m = x[:SR // 2, 0]; power = np.abs(np.fft.rfft(m * np.hanning(len(m)))) ** 2; f = np.fft.rfftfreq(len(m), 1 / SR)
+        return np.array([10 * np.log10(power[(f > hz * .67) & (f < hz * 1.5)].sum() / power.sum() + 1e-9) for hz, q in BANDS])
+    for li, l in enumerate(layers):
+        takes = []
+        for n in notes:
+            for r in (1, 2, 3):
+                x = fade(trim(filt(mono(load('meat', path(n, l, r), 5.5)), 'highpass', 26), -34), 4.6, 1.4)
+                g = midi(n); note = 69 + 12 * np.log2(pitch_of(x, g) / 440); note = note if abs(note - g) < .35 else g; report.append((note - g) * 100)
+                x = grounded(x, 440 * 2 ** ((note - 69) / 12), -4, 7, 4); takes.append((x, note, r - 1, shares(x)))
+        usual = np.median([t[3] for t in takes], axis=0)
+        for x, note, r, had in takes:
+            for (hz, q), gain in zip(BANDS, np.clip(.65 * (usual - had), -6, 6)): x = bell(x, hz, float(gain), q)
+            x = bell(x, 1500, 3, .6); loud = np.sqrt((x[int(.03 * SR):int(.35 * SR)] ** 2).mean())
+            # Plucks that stick out a long way are rounded off; the rest are untouched.
+            top = loud * db(13); over = np.abs(x) > .7 * top; x = np.where(over, np.sign(x) * top * (.7 + .3 * np.tanh((np.abs(x) / top - .7) / .3)), x)
+            x = x + .13 * fftconvolve(x, room, axes=0)[:len(x)]; p.add(fade(x, 4.6, 1.0), note, li, r, 0.20 / loud)
+    print('    tuning corrected by %.0f to %.0f cents' % (min(report), max(report))); p.save()
+
 BASS = {
     'finger': lambda: jazz_bass('finger', 'Finger', lambda x: bell(bell(x, 1000, 3.5, .7), 2800, 5, .7)),
     'pick': lambda: jazz_bass('pick', 'Pick'),
     'mellow': lambda: jazz_bass('mellow', 'Vintage'),
-    'upright': lambda: bass('upright', 'meat', 'c1 eb1 gb1 a1 c2 eb2 gb2 a2 c3 eb3'.split(), ['vl1', 'vl2', 'vl4'], lambda n, l, r: 'Samples/pizz/%s_%s_rr%d.wav' % (n, l, r), 0),
+    'upright': upright_bass,
 }
 
 #==============================================================================
