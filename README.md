@@ -1,6 +1,6 @@
 # LibreDSP
 
-Six VST3 effects for Windows and macOS. Each one opens on a setting you could use on any track, and gets strange when you push it.
+Ten VST3 plugins for Windows and macOS: six effects, a harmonizer, two players that listen to your song, and a chord instrument. Each one opens on a setting you could use on any track, and gets strange when you push it.
 
 **[Download the latest release](https://github.com/code-alt/LibreDSP/releases/latest)**, unzip it and follow `INSTALL.txt`.
 
@@ -12,12 +12,39 @@ Six VST3 effects for Windows and macOS. Each one opens on a setting you could us
 | **Flurry** | Synced delay made of grains | Grains that transpose, reverse, pile up or freeze |
 | **Suede** | Smooths harsh resonances, with sidechain | Turned the other way, it makes them ring |
 | **Zinc** | Phase dispersion for kicks, bass and transients | Feedback turns it into springs, pipes and lasers |
+| **Lilt** | Vocal harmonizer that follows a key by itself or plays the notes you send it | Choirs, demons, and singers that get stuck and skip |
+| **Racket** | Drummer that hears the song and plays along | Beats that trip over themselves |
+| **Prowl** | Bass player that hears the chords and the kick | Lines with a mind of their own |
+| **Swoon** | One finger plays a whole chord in your key | Chords you wouldn't expect |
 
 Lurch and Suede have an optional sidechain input. Presets are sorted by what they are for: everyday, drums, bass, vocals, instruments and strange, plus stutter in Lurch.
 
 In Lurch, a pattern sent to Stutter repeats its last empty step. The taller a step, the shorter the slice, from 1/4 to 1/64. A pattern sent to Tape slows the sound down until the next empty step. Drag either amount down for backwards.
 
-Suede reports about 43 ms of latency at 48 kHz. Its Low Latency switch brings that to zero for recording and playing live, at a little more CPU and a few milliseconds slower to catch sudden harshness. Presets leave the switch where it is. The other plugins never add latency.
+Suede reports about 43 ms of latency at 48 kHz. Its Low Latency switch brings that to zero for recording and playing live, at a little more CPU and a few milliseconds slower to catch sudden harshness. Presets leave the switch where it is. Lilt adds 34 ms, or about half that with its own Low Latency switch, which loses voices below about D3. The other plugins never add latency.
+
+## Racket and Prowl
+
+Put either one on the master, or on a bus that carries the rest of the song. They play on top of what they hear. You can also put them on a track of their own and feed the song to their sidechain. With Prowl after Racket on the same channel, the bass hears the drums and plays with the kick.
+
+They work out the key, chords, energy, style and sections from the audio.
+
+- The first time through they listen for a bar, then play along by guessing from what came before. They can't know a chorus is coming until they have heard it once.
+- After that they know the song, so fills and crashes land where the sections really change. The song is saved with your project.
+- To skip the first listen, drop a bounce of the song on the window. It has to start on bar one at the project's tempo.
+- Jam plays along while the project is stopped. Your first note is beat one, at the project's tempo.
+- Take gives you another version of the same part. Style and Key override the guesses.
+- Drag section and Drag whole song put the part into your project as MIDI. Forget starts over.
+
+## Notes in and out
+
+Racket, Prowl and Swoon send out every note they play. Set the sound to Notes only to hear just your own instrument.
+
+- **Any DAW:** drag the MIDI out of the window.
+- **Ableton Live:** on a MIDI track with your instrument, set MIDI From to the track holding the plugin, choose the plugin in the menu below, and set Monitor to In. Ableton [describes this](https://help.ableton.com/hc/en-us/articles/209070189-Accessing-the-MIDI-output-of-a-VST-plug-in) for plugins on MIDI tracks. If an effect on an audio track or the master isn't offered there, drag the MIDI instead.
+- **FL Studio:** in the plugin's wrapper settings, set the MIDI output port to a number, and give your instrument the same MIDI input port.
+
+Notes go into Lilt (with Play the notes chosen) and Prowl the same way in reverse. Prowl's In menu says whether they are chords to follow or a kick to play with. Racket's notes follow the General MIDI drum map on channel 10.
 
 ## Build
 
@@ -48,7 +75,7 @@ GitHub builds and checks every push on both systems. To publish, change the vers
 ```
 lab test               checks every plugin and preset
 lab bench              CPU cost of every preset
-lab render <folder> [plugin] [audio files]
+lab render <folder> [plugin] [wet] [audio files]
                        every preset over built-in drums, chords and bass, or over your own files
 lab shots <folder>     a picture of every window
 lab host <file.vst3>   load any finished VST3 and time it the same way
@@ -56,7 +83,7 @@ lab host <file.vst3>   load any finished VST3 and time it the same way
 
 ## Adding a plugin
 
-Copy the smallest one, `plugins/zinc/zinc.cpp`. A plugin is one file: its settings and presets, `render()` for the sound, and a canvas for the picture. Everything else (dry/wet, bypass, latency, saving, presets, the window) comes from `shared/`. Then add one `ldsp_plugin` line to `CMakeLists.txt`.
+Copy the smallest one, `plugins/zinc/zinc.cpp`, or `plugins/swoon/swoon.cpp` for an instrument. A plugin is one file: its settings and presets, `render()` for the sound, and a canvas for the picture. Everything else (dry/wet, bypass, latency, saving, presets, the window) comes from `shared/`. Then add one `ldsp_plugin` line to `CMakeLists.txt`, with `INSTRUMENT`, `NOTES_IN` or `NOTES_OUT` at the end if it needs them.
 
 Add new presets at the end of a plugin's list. Projects remember which preset was picked by its position. Wrap settings added after a release in `late()`, so hosts that track automation by position keep pointing at the right ones.
 

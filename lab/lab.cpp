@@ -3,14 +3,16 @@
 //   lab test                         every plugin, every check
 //   lab bench                        cost of every plugin and preset
 //   lab shots <folder> [plugin] [n]  a picture of every window, or of one with its nth preset
-//   lab render <folder> [plugin] [audio files]   every preset over built-in drums, chords and bass, or your own files
+//   lab render <folder> [plugin] [wet] [audio files]   every preset over built-in drums, chords and bass, or your own files
 //   lab host <file.vst3> [names]     load a finished VST3 and time it, or list its settings in order
 #include <chrono>
 #include <iostream>
+#include <map>
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-#include "plugin.h"
+#include "player.h"
+#include "song.h"
 
 using namespace ldsp;
 using Audio = juce::AudioBuffer<float>;
@@ -116,10 +118,13 @@ void start (juce::AudioProcessor& p, Head& head, double sr, int block)
     p.prepareToPlay (sr, block);
 }
 
+struct Note { int at; juce::MidiMessage message; };   // at: samples from the start
+
 // Runs audio through in place. Returns seconds spent, and the slowest single block.
-double run (juce::AudioProcessor& p, Head& head, Audio& a, int block, double* worst = nullptr, const Audio* key = nullptr)
+double run (juce::AudioProcessor& p, Head& head, Audio& a, int block, double* worst = nullptr, const Audio* key = nullptr, const std::vector<Note>* in = nullptr, std::vector<Note>* out = nullptr)
 {
     juce::MidiBuffer midi;
+    size_t nextNote = 0;
     const double sr = p.getSampleRate();
     const int channels = std::max (p.getTotalNumInputChannels(), p.getTotalNumOutputChannels());
     Audio work (channels, block);
@@ -132,15 +137,45 @@ double run (juce::AudioProcessor& p, Head& head, Audio& a, int block, double* wo
         for (int c = 0; c < std::min (channels, a.getNumChannels()); ++c) work.copyFrom (c, 0, a, c, pos, n);
         if (key != nullptr)
             for (int c = 0; c < 2 && 2 + c < channels; ++c) work.copyFrom (2 + c, 0, *key, c, pos, n);
+        midi.clear();
+        if (in != nullptr)
+            for (; nextNote < in->size() && (*in)[nextNote].at < pos + n; ++nextNote) midi.addEvent ((*in)[nextNote].message, std::max (0, (*in)[nextNote].at - pos));
         const auto t0 = std::chrono::steady_clock::now();
         p.processBlock (work, midi);
         const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         spent += took;
         if (worst != nullptr) *worst = std::max (*worst, took);
+        if (out != nullptr) for (const auto e : midi) out->push_back ({ pos + e.samplePosition, e.getMessage() });
         for (int c = 0; c < std::min (channels, a.getNumChannels()); ++c) a.copyFrom (c, pos, work, c, 0, n);
         head.ppq += n * head.bpm / (60.0 * sr);
     }
     return spent;
+}
+
+// Four chords, two seconds each, or one finger playing their roots.
+std::vector<Note> fingers (double sr, double seconds, bool whole)
+{
+    static constexpr int chord[4][3] { { 57, 60, 64 }, { 53, 57, 60 }, { 48, 52, 55 }, { 55, 59, 62 } };
+    std::vector<Note> notes;
+    for (int b = 0; b * 2.0 < seconds - 0.1; ++b)
+        for (int k = 0; k < (whole ? 3 : 1); ++k)
+        {
+            const int key = chord[b % 4][k] + (whole ? 0 : 0);
+            notes.push_back ({ (int) (b * 2.0 * sr), juce::MidiMessage::noteOn (1, key, 0.8f) });
+            notes.push_back ({ (int) ((b * 2.0 + 1.9) * sr), juce::MidiMessage::noteOff (1, key) });
+        }
+    std::stable_sort (notes.begin(), notes.end(), [] (auto& x, auto& y) { return x.at < y.at; });
+    return notes;
+}
+
+// Every note that starts has to end, once, and never before it began.
+bool balanced (const std::vector<Note>& notes)
+{
+    std::map<int, int> open;
+    for (auto& n : notes)
+        if (n.message.isNoteOnOrOff() && (open[n.message.getChannel() * 128 + n.message.getNoteNumber()] += n.message.isNoteOn() ? 1 : -1) < 0) return false;
+    for (auto& [k, count] : open) if (count != 0) return false;
+    return true;
 }
 
 void save (const Audio& a, double sr, const juce::File& file)
@@ -167,6 +202,9 @@ void testPlugin (Registry::Make make)
     std::cout << name << std::endl;
 
     // Mix at zero must return the input exactly, late by the latency the host is told about.
+    const bool instrument = make()->info.instrument;
+    if (! instrument)
+    {
     const bool hasLow = make()->param ("low") != nullptr && name == "Suede";
     for (int low = 0; low <= (hasLow ? 1 : 0); ++low)
     for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
@@ -204,9 +242,32 @@ void testPlugin (Registry::Make make)
         check (error < 1.0e-5f, "bypass changes the sound, error " + juce::String (error, 6));
     }
 
+    }
+
     // Presets: finite, not silent, not dangerously loud, and quiet again afterwards.
     const int presets = (int) make()->info.presets.size();
-    for (int i = 0; i < presets; ++i)
+    for (int i = 0; instrument && i < presets; ++i)
+    {
+        auto p = make();
+        Head head;
+        p->applyPreset (i);
+        start (*p, head, 48000, 256);
+        const auto notes = fingers (48000, 8, false);
+        std::vector<Note> sent;
+        Audio a (2, 48000 * 40);
+        a.clear();
+        run (*p, head, a, 256, nullptr, nullptr, &notes, &sent);
+        const auto label = p->info.presets[(size_t) i].name;
+        const float loud = toDb (rmsOf (a, 0, 48000 * 8)), peak = toDb (peakOf (a));
+        check (clean (a), label + " produced bad samples");
+        check (loud > -34 && loud < -10, label + " plays at " + juce::String (loud, 1) + " dB");
+        check (peak < 0, label + " peaks at " + juce::String (peak, 1) + " dB");
+        check (rmsOf (a, 48000 * 38) < 1.0e-4f, label + " never stops ringing");
+        check (! sent.empty() && balanced (sent), label + " leaves notes hanging");
+        check (p->isAsleep(), label + " does not go to sleep");
+        std::cout << "    " << label.paddedRight (' ', 26) << juce::String (loud, 1).paddedLeft (' ', 6) << " dB, peak " << juce::String (peak, 1).paddedLeft (' ', 5) << " dB, " << (int) sent.size() / 2 << " notes" << std::endl;
+    }
+    for (int i = 0; ! instrument && i < presets; ++i)
     {
         auto p = make();
         Head head;
@@ -216,7 +277,9 @@ void testPlugin (Registry::Make make)
         a.addFrom (0, 0, chords (48000, 6), 0, 0, a.getNumSamples(), 0.6f);
         a.addFrom (1, 0, chords (48000, 6), 1, 0, a.getNumSamples(), 0.6f);
         const float before = rmsOf (a);
-        run (*p, head, a, 256);
+        std::vector<Note> sent;
+        const auto notes = fingers (48000, 6, true);
+        run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && name != "Prowl" ? &notes : nullptr, &sent);
         const float change = toDb (rmsOf (a) / before), peak = toDb (peakOf (a));
         const auto label = p->info.presets[(size_t) i].name;
         check (clean (a), label + " produced bad samples");
@@ -225,7 +288,15 @@ void testPlugin (Registry::Make make)
 
         Audio quiet (2, 48000 * 40);
         quiet.clear();
-        run (*p, head, quiet, 256);
+        std::vector<Note> after;
+        run (*p, head, quiet, 256, nullptr, nullptr, nullptr, &after);
+        for (auto& n : after) sent.push_back (n);
+        head.playing = false;
+        Audio last (2, 4800);
+        last.clear();
+        run (*p, head, last, 256, nullptr, nullptr, nullptr, &sent);
+        check (balanced (sent), label + " leaves notes hanging");
+        check (! p->producesMidi() || ! sent.empty(), label + " sends no notes");
         const bool settles = rmsOf (quiet, 48000 * 38) < 1.0e-4f;
         check (settles, label + " still sounds 38 s after the music stops: " + juce::String (toDb (rmsOf (quiet, 48000 * 38)), 1) + " dB");
         std::cout << "    " << label.paddedRight (' ', 26) << juce::String (change, 1).paddedLeft (' ', 6) << " dB vs input, peak " << juce::String (peak, 1).paddedLeft (' ', 5)
@@ -248,12 +319,15 @@ void testPlugin (Registry::Make make)
             p->setParam ("out", 0);
             head.bpm = random.nextInt (8) == 0 ? 20 + random.nextInt (400) : head.bpm;
             if (random.nextInt (10) == 0) head.ppq = random.nextInt (1000) - 100;
+            head.playing = random.nextInt (6) != 0;
+            std::vector<Note> notes;
+            for (int k = random.nextInt (4); --k >= 0;) notes.push_back ({ 0, random.nextBool() ? juce::MidiMessage::noteOn (1, random.nextInt (128), random.nextFloat()) : juce::MidiMessage::noteOff (1, random.nextInt (128)) });
             Audio a (2, 1 + random.nextInt (2048));
             const int kind = random.nextInt (4);
             for (int c = 0; c < 2; ++c)
                 for (int i = 0; i < a.getNumSamples(); ++i)
                     a.setSample (c, i, kind == 0 ? 0.0f : kind == 1 ? random.nextFloat() * 2 - 1 : kind == 2 ? ((i / 50) & 1 ? 1.0f : -1.0f) : std::sin ((float) i * 0.05f));
-            run (*p, head, a, a.getNumSamples());
+            run (*p, head, a, a.getNumSamples(), nullptr, nullptr, p->acceptsMidi() ? &notes : nullptr);
             ok &= clean (a);
             loudest = std::max (loudest, peakOf (a));
         }
@@ -299,6 +373,7 @@ void testPlugin (Registry::Make make)
     // Mono tracks, and mono into stereo.
     for (int outs : { 1, 2 })
     {
+        if (instrument) break;
         auto p = make();
         juce::AudioProcessor::BusesLayout layout = p->getBusesLayout();
         layout.inputBuses.getReference (0) = juce::AudioChannelSet::mono();
@@ -645,6 +720,9 @@ void testPromises()
 }
 
 //==============================================================================
+#include "players.h"
+
+//==============================================================================
 double cost (juce::AudioProcessor& p, int block, double* worst = nullptr)
 {
     Head head;
@@ -713,7 +791,26 @@ void shots (const juce::File& folder, const juce::String& only, int preset)
         auto a = drums (48000, 1.55);
         const auto pad = chords (48000, 1.55);
         for (int c = 0; c < 2; ++c) a.addFrom (c, 0, pad, c, 0, a.getNumSamples(), 1.0f);
-        run (*p, head, a, 256);
+        std::vector<Note> notes;
+        if (dynamic_cast<Player*> (p.get()) != nullptr)
+        {
+            a = labsong::makeSong (48000, 120);
+            run (*p, head, a, 480);
+            head.ppq = 48.02;
+            Audio more (2, (int) (96000 * 2.4));
+            for (int c = 0; c < 2; ++c) more.copyFrom (c, 0, a, c, 12 * 96000, more.getNumSamples());
+            a = more;
+        }
+        if (p->getName() == "Lilt") a = labsong::makeVoice (48000, { 60, 62, 64, 67, 65, 64, 62, 64 }, 0.55);
+        if (p->info.instrument) notes = { { 100, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
+        // Pictures that scroll need to be looked at while it plays.
+        for (int pos = 0; pos < a.getNumSamples(); pos += 1600)
+        {
+            Audio piece (2, std::min (1600, a.getNumSamples() - pos));
+            for (int c = 0; c < 2; ++c) piece.copyFrom (c, 0, a, c, pos, piece.getNumSamples());
+            run (*p, head, piece, 256, nullptr, nullptr, pos == 0 ? &notes : nullptr);
+            for (auto* child : editor->getChildComponent (0)->getChildren()) if (auto* canvas = dynamic_cast<Canvas*> (child)) canvas->tick();
+        }
         // Smoothed pictures need a few frames to arrive.
         juce::Image image;
         for (int i = 0; i < 20; ++i) image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
@@ -767,7 +864,7 @@ Audio load (const juce::File& file)
     return a;
 }
 
-void render (const juce::File& folder, const juce::String& only, const juce::StringArray& files)
+void render (const juce::File& folder, const juce::String& only, const juce::StringArray& files, bool wet)
 {
     struct Source { juce::String name; Audio audio; };
     std::vector<Source> sources;
@@ -784,11 +881,15 @@ void render (const juce::File& folder, const juce::String& only, const juce::Str
             for (auto& s : sources)
             {
                 auto p = make();
+                if (p->info.instrument && &s != &sources.front()) continue;
                 Head head;
                 p->applyPreset (i);
+                if (wet) p->setParam ("mix", 1);
                 start (*p, head, 48000, 256);
                 auto a = s.audio;
-                run (*p, head, a, 256);
+                if (p->info.instrument) a.clear();
+                const auto notes = fingers (48000, 8, ! p->info.instrument);
+                run (*p, head, a, 256, nullptr, nullptr, p->acceptsMidi() && p->getName() != "Prowl" ? &notes : nullptr);
                 save (a, 48000, folder.getChildFile (p->getName()).getChildFile (juce::String (i + 1) + " " + p->info.presets[(size_t) i].name + " - " + s.name + ".wav"));
             }
 }
@@ -809,7 +910,35 @@ int host (const juce::File& file, bool names)
         double worst = 0;
         const double c = cost (*p, 128, &worst);
         std::cout << d->manufacturerName << " " << d->name << " " << d->version << ": " << juce::String (c, 2) << "% of a core, peak block " << juce::String (100.0 * worst * 48000.0 / 128.0, 1)
-                  << "%, latency " << p->getLatencySamples() << " samples, " << p->getParameters().size() << " parameters" << std::endl;
+                  << "%, latency " << p->getLatencySamples() << " samples, " << p->getParameters().size() << " parameters"
+                  << (d->isInstrument ? ", instrument" : "") << (p->acceptsMidi() ? ", notes in" : "") << (p->producesMidi() ? ", notes out" : "") << std::endl;
+        if (p->producesMidi())
+        {
+            // The notes have to make it through the finished plugin, not only through our own code.
+            // A fresh copy, because the one above was cut off in the middle of a note.
+            p->releaseResources();
+            p = format.createInstanceFromDescription (*d, 48000, 128, error);
+            if (p == nullptr) return 1;
+            p->enableAllBuses();
+            Head head;
+            start (*p, head, 48000, 128);
+            auto a = chords (48000, 16);
+            const auto notes = fingers (48000, 16, ! d->isInstrument);
+            std::vector<Note> sent;
+            run (*p, head, a, 128, nullptr, nullptr, p->acceptsMidi() ? &notes : nullptr, &sent);
+            head.playing = false;
+            Audio last (2, 48000);
+            last.clear();
+            run (*p, head, last, 128, nullptr, nullptr, nullptr, &sent);
+            int count = 0;
+            std::map<int, int> open;
+            for (auto& n : sent)
+                if (n.message.isNoteOnOrOff())
+                    if (int& o = open[n.message.getNoteNumber()]; (o += n.message.isNoteOn() ? 1 : -1) < 0 || o > 1) { std::cout << "  note " << n.message.getNoteNumber() << " at " << n.at << " leaves " << o << " open" << std::endl; }
+            for (auto& n : sent) count += n.message.isNoteOn();
+            std::cout << "  sent " << count << " notes in 16 s" << (balanced (sent) ? ", all of them ended" : ", some never ended") << std::endl;
+            if (count == 0 || ! balanced (sent)) return 1;
+        }
         p->releaseResources();
     }
     return 0;
@@ -827,20 +956,24 @@ int main (int argc, char** argv)
         for (auto make : Registry::all())
             if (args.size() < 2 || make()->getName().equalsIgnoreCase (args[1])) testPlugin (make);
         if (args.size() < 2) testPromises();
+        if (args.size() < 2 || args[1] == "listening") testListening();
+        if (args.size() < 2 || args[1] == "voices") testVoices();
         std::cout << (failures == 0 ? "All checks passed." : juce::String (failures) + " checks failed.") << std::endl;
         return failures == 0 ? 0 : 1;
     }
     if (args[0] == "bench")                      { bench(); return 0; }
     if (args[0] == "shots" && args.size() > 1)   { shots (path (1), args.size() > 2 ? args[2] : juce::String(), args.size() > 3 ? args[3].getIntValue() : 0); return 0; }
-    if (args[0] == "render" && args.size() > 1)  
+    if (args[0] == "render" && args.size() > 1)
     {
         // A plugin name may come before the files.
         juce::StringArray files (args);
         files.removeRange (0, 2);
+        const bool wet = files.contains ("wet");
+        files.removeString ("wet");
         juce::String only;
         for (auto make : Registry::all())
             if (files.size() > 0 && make()->getName().equalsIgnoreCase (files[0])) { only = files[0]; files.remove (0); }
-        render (path (1), only, files);
+        render (path (1), only, files, wet);
         return 0;
     }
     if (args[0] == "host" && args.size() > 1)    return host (path (1), args.contains ("names"));

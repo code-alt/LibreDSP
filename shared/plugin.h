@@ -54,12 +54,20 @@ struct Info
     float defaultMix = 1.0f;
     double tailSeconds = 1.0;
     bool sidechain = false;
+    bool instrument = false;               // no audio input and no Mix
+    bool notesIn = false, notesOut = false;
     int canvasHeight = 270;
     std::vector<Param> params;
     std::vector<Preset> presets;   // projects remember these by position, so add new ones at the end
 };
 
-struct Transport { double ppq = 0, bpm = 120; bool playing = false; };
+struct Transport
+{
+    double ppq = 0, bpm = 120;          // ppq counts quarter notes
+    double bar = 0, barLength = 4;      // where a bar starts, and how long bars are, in quarter notes
+    int beatUnit = 4;                   // the lower number of the time signature
+    bool playing = false;
+};
 
 class Plugin;
 
@@ -104,8 +112,8 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                             { return true; }
     const juce::String getName() const override                 { return info.name; }
-    bool acceptsMidi() const override                           { return false; }
-    bool producesMidi() const override                          { return false; }
+    bool acceptsMidi() const override                           { return info.notesIn; }
+    bool producesMidi() const override                          { return info.notesOut; }
     double getTailLengthSeconds() const override                { return info.tailSeconds; }
     int getNumPrograms() override                               { return 1; }
     int getCurrentProgram() override                            { return 0; }
@@ -121,6 +129,16 @@ protected:
     virtual void resetDsp() = 0;                         // silence everything
     virtual void render (float* l, float* r, int n) = 0; // replace with the fully wet sound; n <= kChunk
 
+    // Notes arrive just before the render() they belong to, even while bypassed. A plugin that is due to play must keepAwake().
+    virtual void noteEvent (const juce::MidiMessage&, int /*offset*/) {}
+    virtual bool keepAwake() const { return false; }
+    void send (const juce::MidiMessage&, int offset);   // offset: samples into this chunk
+    void releaseNotes (int offset);                     // ends every note sent so far
+
+    // Anything a project has to remember besides the settings.
+    virtual void saveExtra (juce::ValueTree&) {}
+    virtual void loadExtra (const juce::ValueTree&) {}
+
     virtual int wantedLatency() const { return 0; }   // how late render()'s output is; may change while playing
     int latencyNow() const { return latency.load (std::memory_order_relaxed); }   // what render() has to deliver this chunk
 
@@ -130,6 +148,7 @@ protected:
     const float *dryL = nullptr, *dryR = nullptr;   // input delayed to line up with the output
     float *mixL = nullptr, *mixR = nullptr;         // what Mix blends with: starts as dryL and dryR, render() may line it up better
     const float *keyL = nullptr, *keyR = nullptr;   // sidechain if connected, otherwise the input
+    double sideSilentFor = 1.0e9;                   // samples since the sidechain last made a sound
     int maxLatency = 0;                  // set in prepareDsp
 
 private:
@@ -148,6 +167,11 @@ private:
     int64_t quietFor = 0;
     int catchUp = 0;
     bool wasBypassed = false;
+
+    juce::MidiBuffer notesGoingOut;
+    uint8_t sounding[16][128] {};
+    int chunkStart = 0;
+    bool muted = false;
 };
 
 // Every plugin file ends with LDSP_EXPORT. The lab builds them all into one program instead.

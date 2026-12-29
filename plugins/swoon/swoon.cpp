@@ -1,0 +1,779 @@
+// Swoon: one finger in, a whole chord out. It knows which chord belongs on each note of
+// the key, moves between chords the way a pianist would, and can strum or pulse them.
+// Has sounds of its own, and sends the notes on to any other instrument.
+#include "player.h"
+
+namespace
+{
+using namespace ldsp;
+
+enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, root, scale, sound, motion, rate, shape, bassNote };
+enum { keys, pad, organ, glass, reed, choir, notesOnly };
+enum { together, strumDown, arpUp, arpDown, arpWander, pulse, offbeats };
+constexpr int kMost = 12, kLowKeys = 24, kLowCount = 9;   // C1 to G#1 change the chord instead of playing one
+
+const int scales[7][7] { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 } };
+const double rates[6] { 1, 0.5, 1.0 / 3, 0.25, 1.0 / 6, 0.125 };
+const char* const shapeNames[10] { "Auto", "Major", "Minor", "Sus", "Dim", "Aug", "6", "7", "Maj7", "9" };
+
+Info makeInfo()
+{
+    Info i;
+    i.name = "Swoon";
+    i.theme = { juce::Colour (0xff5b2333), juce::Colour (0xfff7e7ce), juce::Colour (0xffff8c61) };
+    i.instrument = true;
+    i.tailSeconds = 4;
+    i.notesIn = i.notesOut = true;
+    i.canvasHeight = 300;
+    juce::StringArray roots;
+    for (int r = 0; r < 12; ++r) roots.add ("Key: " + juce::String (noteName (r)));
+    i.params = {
+        knob ("colour", "Colour", 0, 1, 0.35f, Unit::percent, "Plain three-note chords, then sevenths, ninths and beyond."),
+        knob ("strange", "Strange", 0, 1, 0, Unit::percent, "Swaps in chords you wouldn't expect. A little is jazz, a lot is another planet. Each key keeps its own surprise."),
+        knob ("open", "Open", 0, 1, 0.3f, Unit::percent, "Close together, or spread across the keyboard."),
+        knob ("smooth", "Smooth", 0, 1, 0.8f, Unit::percent, "Moves each note as little as possible between chords. At zero every chord starts from its root."),
+        knob ("strum", "Strum", 0, 150, 8, Unit::ms, "Time between the notes of a chord.", 40),
+        knob ("soft", "Soft", 0, 1, 0.1f, Unit::percent, "Fades each chord in."),
+        knob ("ring", "Ring", 0.03f, 6, 0.6f, Unit::seconds, "How long chords ring after you let go.", 0.8f),
+        knob ("tone", "Tone", 0, 1, 0.5f, Unit::percent, "Dark to bright."),
+        knob ("wobble", "Wobble", 0, 1, 0.3f, Unit::percent, "Chorus first, then a tape machine that needs repair."),
+        offPanel (noDice (choice ("root", "Key", roots, 0, "The key you are in."))),
+        offPanel (noDice (choice ("scale", "Scale", { "Major", "Minor", "Dorian", "Mixolydian", "Lydian", "Phrygian", "Harmonic Minor" }, 0, "Notes outside the scale still work. They borrow a chord from somewhere close by."))),
+        offPanel (choice ("sound", "Sound", { "Sound: Keys", "Sound: Pad", "Sound: Organ", "Sound: Glass", "Sound: Reed", "Sound: Choir", "Notes only" }, 0, "The built-in sounds. Notes go out either way, so you can play any instrument with them.")),
+        offPanel (choice ("motion", "Play", { "Together", "Strum down", "Arp up", "Arp down", "Arp wander", "Pulse", "Off-beats" }, 0, "What the chord does while you hold the key.")),
+        offPanel (choice ("rate", "Rate", { "1/4", "1/8", "1/8 triplet", "1/16", "1/16 triplet", "1/32" }, 1, "Speed of arps and pulses.")),
+        offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, 10), 0, "Force a kind of chord. The lowest keys, C1 to G#1, do the same while you hold them."))),
+        offPanel (toggle ("bass", "Bass", true, "Adds the root down low.")),
+    };
+    i.presets = {
+        { "First Kiss", {}, "Everyday" },
+        { "Plain Chords", { { "colour", 0 }, { "open", .1f }, { "wobble", .1f }, { "strum", 0 } }, "Everyday" },
+        { "Soft Focus", { { "sound", pad }, { "colour", .5f }, { "open", .6f }, { "soft", .55f }, { "ring", 2.2f }, { "tone", .35f }, { "wobble", .45f } }, "Everyday" },
+        { "Sunday Organ", { { "sound", organ }, { "colour", .3f }, { "open", .4f }, { "ring", .1f }, { "tone", .45f }, { "wobble", .5f }, { "strum", 0 } }, "Everyday" },
+        { "2 AM", { { "colour", .75f }, { "open", .5f }, { "strum", 22 }, { "tone", .3f }, { "wobble", .55f }, { "ring", 1 }, { "scale", 1 } }, "Styles" },
+        { "Neo Soul Rolls", { { "colour", .8f }, { "strange", .2f }, { "strum", 48 }, { "open", .35f }, { "tone", .45f }, { "scale", 2 } }, "Styles" },
+        { "Trance Gate", { { "sound", pad }, { "motion", pulse }, { "rate", 3 }, { "colour", .25f }, { "open", .5f }, { "tone", .7f }, { "ring", .12f }, { "scale", 1 } }, "Styles" },
+        { "House Stabs", { { "sound", reed }, { "motion", offbeats }, { "rate", 1 }, { "colour", .6f }, { "tone", .6f }, { "ring", .12f }, { "strum", 0 }, { "bass", 0 }, { "scale", 1 } }, "Styles" },
+        { "Post-Rock Shimmer", { { "sound", glass }, { "motion", arpWander }, { "rate", 3 }, { "colour", .5f }, { "open", .8f }, { "ring", 3 }, { "wobble", .4f } }, "Styles" },
+        { "Falling Harp", { { "sound", glass }, { "motion", strumDown }, { "strum", 95 }, { "colour", .65f }, { "open", 1 }, { "ring", 2.5f }, { "tone", .4f } }, "Instruments" },
+        { "Choir Loft", { { "sound", choir }, { "colour", .45f }, { "open", .7f }, { "soft", .5f }, { "ring", 1.8f }, { "strum", 30 }, { "wobble", .5f } }, "Instruments" },
+        { "Broken Accordion", { { "sound", reed }, { "colour", .4f }, { "strange", .25f }, { "wobble", .85f }, { "tone", .4f }, { "ring", .15f } }, "Instruments" },
+        { "Up The Stairs", { { "motion", arpUp }, { "rate", 3 }, { "colour", .5f }, { "open", .6f }, { "ring", .5f }, { "strum", 0 } }, "Instruments" },
+        { "Wrong Planet", { { "sound", glass }, { "strange", .6f }, { "colour", .7f }, { "open", .7f }, { "strum", 40 }, { "ring", 2.5f }, { "wobble", .5f } }, "Strange" },
+        { "The Rapture", { { "sound", choir }, { "strange", .9f }, { "colour", .9f }, { "open", .9f }, { "soft", .7f }, { "ring", 4 }, { "tone", .7f }, { "scale", 5 }, { "wobble", .6f } }, "Strange" },
+        { "Melted Tape", { { "strange", .4f }, { "colour", .6f }, { "wobble", 1 }, { "tone", .25f }, { "ring", 2 }, { "strum", 60 } }, "Strange" },
+    };
+    return i;
+}
+
+//==============================================================================
+struct Built
+{
+    int root = 60, count = 0;
+    int steps[kMost] {};      // semitones above the root, root included
+    juce::String name() const;
+};
+
+int inScale (int rel, const int (&s)[7]) { for (int d = 0; d < 7; ++d) if (s[d] == rel) return d; return -1; }
+
+Built chordFor (int note, int key, int mode, float rich, float odd, int forced, unsigned lowKeys)
+{
+    Built b;
+    b.root = note;
+    const auto& s = scales[mode];
+    const int rel = ((note - key) % 12 + 12) % 12, deg = inScale (rel, s);
+    const bool dark = s[2] == 3;
+    int third = 4, fifth = 7, seventh = 11, ninth = 14, eleventh = 18, thirteenth = 21;
+    if (deg >= 0)
+    {
+        auto up = [&] (int steps) { const int d = deg + steps; return s[d % 7] + 12 * (d / 7) - s[deg]; };
+        third = up (2); fifth = up (4); seventh = up (6); ninth = up (8); eleventh = up (10); thirteenth = up (12);
+    }
+    else
+    {
+        // Notes between the scale's own: each borrows the chord it most often gets in songs.
+        struct Loan { int third, fifth, seventh; };
+        static constexpr Loan sunny[12] { {}, { 4, 7, 11 }, { 3, 7, 10 }, { 4, 7, 11 }, { 3, 7, 10 }, { 3, 7, 10 }, { 3, 6, 10 }, { 3, 7, 10 }, { 4, 7, 11 }, { 3, 7, 10 }, { 4, 7, 10 }, { 3, 6, 10 } };
+        static constexpr Loan gloomy[12] { {}, { 4, 7, 11 }, { 3, 7, 10 }, { 4, 7, 11 }, { 3, 6, 9 }, { 4, 7, 10 }, { 3, 6, 9 }, { 4, 7, 10 }, { 4, 7, 11 }, { 3, 6, 10 }, { 4, 7, 10 }, { 3, 6, 9 } };
+        const auto& loan = (dark ? gloomy : sunny)[rel];
+        third = loan.third; fifth = loan.fifth; seventh = loan.seventh;
+        ninth = 14; eleventh = third == 3 ? 17 : 18; thirteenth = 21;
+    }
+
+    // Strange: each key draws its own ticket, so a progression you like can be played again.
+    const float ticket = hash01 ((uint32_t) rel * 7907u + (uint32_t) mode * 101u + 3u), what = hash01 ((uint32_t) rel * 104729u + 17u);
+    bool stack = false, two = false;
+    if (odd > 0.02f && ticket < 0.25f + odd * 0.9f && ! (rel == 0 && odd < 0.45f))
+    {
+        const float depth = odd * (0.6f + 0.6f * what);
+        if (depth < 0.22f)      { if (third == 4 && seventh == 10) { b.root = note + 6; third = 4; fifth = 7; } else { ninth = 14; rich = std::max (rich, 0.55f); } }
+        else if (depth < 0.42f) { third = third == 4 ? 3 : 4; seventh = third == 4 ? 11 : 10; fifth = 7; ninth = 14; eleventh = third == 4 ? 18 : 17; }
+        else if (depth < 0.62f) { fifth = third == 4 ? 8 : 6; seventh = third == 4 ? 11 : 9; rich = std::max (rich, 0.4f); }
+        else if (depth < 0.85f) stack = true;
+        else                    two = true;
+    }
+
+    int extra = rich < 0.2f ? 0 : rich < 0.48f ? 1 : rich < 0.72f ? 2 : rich < 0.9f ? 3 : 4;
+    bool sixth = false;
+    // What the lowest keys, or the Shape menu, insist on.
+    auto force = [&] (int which)
+    {
+        if (which >= 1 && which <= 5) stack = two = false;
+        switch (which)
+        {
+            case 1: third = 4; fifth = 7; if (seventh == 9) seventh = 11; ninth = 14; eleventh = 18; break;
+            case 2: third = 3; fifth = 7; seventh = 10; ninth = 14; eleventh = 17; break;
+            case 3: third = 5; fifth = 7; if (seventh == 9) seventh = 10; ninth = 14; eleventh = 21; break;
+            case 4: third = 3; fifth = 6; seventh = 9; ninth = 14; break;
+            case 5: third = 4; fifth = 8; seventh = 10; ninth = 14; eleventh = 18; break;
+            case 6: sixth = true; extra = std::min (extra, 1); break;
+            case 7: seventh = fifth == 6 ? 9 : 10; extra = 1; break;
+            case 8: seventh = 11; extra = 1; break;
+            case 9: ninth = 14; extra = 2; break;
+        }
+    };
+    if (forced > 0) force (forced);
+    for (int k = 0; k < kLowCount; ++k) if ((lowKeys >> k & 1u) != 0) force (k + 1);
+
+    auto add = [&] (int step) { for (int k = 0; k < b.count; ++k) if ((b.steps[k] - step) % 12 == 0) return; if (b.count < kMost) b.steps[b.count++] = step; };
+    if (stack) { for (int k = 0; k < 4 + (extra > 2 ? 1 : 0); ++k) add (5 * k); return b; }                      // fourths
+    if (two)   { for (int x : { 0, third, fifth }) add (x); const int shift = what < 0.5f ? 14 : 18; for (int x : { 0, 4, 7 }) add (shift + x); return b; }   // two chords at once
+    add (0); add (third); add (fifth);
+    if (sixth) add (9);
+    else if (extra >= 1) add (seventh);
+    if (extra >= 2) add (ninth == 13 ? (eleventh == 17 && third == 3 ? 17 : 14) : ninth);                        // a flat ninth is rarely what anyone wants
+    if (extra >= 3) add (third == 4 && eleventh == 17 ? 21 : eleventh);                                          // nor is a fourth against a major third
+    if (extra >= 4 && thirteenth != 20) add (thirteenth);
+    return b;
+}
+
+juce::String Built::name() const
+{
+    if (count == 0) return {};
+    bool has[24] {};
+    for (int i = 0; i < count; ++i) has[steps[i] % 24] = true;
+    auto any = [&] (int s) { return has[s] || (s + 12 < 24 && has[s + 12]); };
+    juce::String n (noteName (root));
+    const bool minorThird = any (3), majorThird = any (4), flat = any (6) && ! any (7), sharp = any (8) && ! any (7);
+    if (! minorThird && ! majorThird && any (5) && any (10) && ! any (7)) return n + " fourths";
+    const bool seven = any (10), major = any (11), dim7 = flat && minorThird && any (9);
+    if (minorThird && flat) n << (dim7 ? "dim7" : seven ? "m7b5" : "dim");
+    else
+    {
+        if (minorThird && ! majorThird) n << "m";
+        const juce::String top = has[21] && (seven || major) ? "13" : has[17] || (has[18] && (seven || major)) ? "11" : has[14] && (seven || major) ? "9" : "7";
+        if (major) n << "maj" << top;
+        else if (seven) n << top;
+        else if (any (9)) n << (has[14] ? "6/9" : "6");
+        else if (has[14]) n << "add9";
+        if (! minorThird && ! majorThird) n << (any (5) ? "sus" : "5");
+        if (sharp) n << "+";
+    }
+    return n;
+}
+
+// Puts the chord on the keyboard: pressed key decides roughly where, the last chord decides exactly where.
+int voice (const Built& b, int pressed, float open, float smoothness, bool bass, const int* last, int lastCount, int* outNotes)
+{
+    int pcs[kMost], n = 0;
+    for (int i = 0; i < b.count; ++i)
+    {
+        if (b.count > 5 && i == 2 && b.steps[i] == 7) continue;      // the fifth is the first to go when it gets crowded
+        if (bass && b.count > 4 && i == 0) continue;                 // the bass has the root
+        pcs[n++] = ((b.root + b.steps[i]) % 12 + 12) % 12;
+    }
+    const float centre = 62.0f + 12.0f * (float) ((int) std::floor ((float) pressed / 12.0f) - 5) + 3.0f * open;
+    float best = 1.0e9f;
+    int chosen[kMost] {};
+    const int spread = open < 0.3f ? 0 : open < 0.6f ? 1 : open < 0.85f ? 2 : 3;
+    for (int turn = 0; turn < n; ++turn)
+        for (int octave = 2; octave <= 7; ++octave)
+        {
+            int v[kMost];
+            // Smooth picks from every order of the notes; otherwise they are stacked the way the chord is spelled.
+            int sorted[kMost];
+            std::copy_n (pcs, n, sorted);
+            if (smoothness > 0.05f) std::sort (sorted, sorted + n);
+            v[0] = sorted[turn % n] + 12 * octave;
+            if (smoothness <= 0.05f && turn > 0) continue;
+            for (int i = 1; i < n; ++i) { v[i] = sorted[(turn + i) % n]; while (v[i] <= v[i - 1]) v[i] += 12; }
+            if (spread == 1 && n > 2) v[n - 2] -= 12;
+            if (spread >= 2) for (int i = 1; i < n; i += 2) v[i] += 12;
+            if (spread == 3) v[0] -= 12;
+            std::sort (v, v + n);
+            float mean = 0, cost = 0;
+            for (int i = 0; i < n; ++i) mean += (float) v[i] / (float) n;
+            cost = std::fabs (mean - centre) * (lastCount > 0 ? lerp (1.0f, 0.32f, smoothness) : 1.0f);
+            if (lastCount > 0)
+            {
+                float moved = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    int near = 99;
+                    for (int j = 0; j < lastCount; ++j) near = std::min (near, std::abs (v[i] - last[j]));
+                    moved += (float) near / (float) n;
+                }
+                cost += 1.6f * smoothness * moved + 0.5f * smoothness * (float) std::abs (v[n - 1] - last[lastCount - 1]) * 0.5f;
+            }
+            for (int i = 1; i < n; ++i)
+            {
+                if (v[i] - v[i - 1] < 3 && v[i - 1] < 52) cost += 6;         // mud
+                if (v[i] - v[i - 1] == 1 && i == n - 1) cost += 1.5f;        // a semitone on top is harsh
+            }
+            if (v[0] < 41) cost += (float) (41 - v[0]);
+            if (v[n - 1] > 96) cost += (float) (v[n - 1] - 96);
+            if (cost < best) { best = cost; std::copy_n (v, n, chosen); }
+        }
+    int count = 0;
+    if (bass)
+    {
+        int low = 36 + (b.root % 12 + 12) % 12;
+        if (low > 43) low -= 12;
+        if (low < chosen[0]) outNotes[count++] = low;
+    }
+    for (int i = 0; i < n && count < kMost; ++i) outNotes[count++] = std::clamp (chosen[i], 0, 127);
+    return count;
+}
+
+//==============================================================================
+struct Tone
+{
+    bool on = false, held = false;
+    int note = 0;
+    float vel = 0, env = 0, fall = 1, age = 0, pan = 0;
+    float phase[4] {};
+    Svf filter[3];
+    OnePole smoothLp;
+
+    void start (int n, float v, Rng& rng)
+    {
+        if (! on) { env = 0; for (auto& f : filter) f.reset(); smoothLp = {}; }
+        on = held = true;
+        note = n; vel = v; fall = 1; age = 0;
+        for (auto& p : phase) p = rng.uni();
+        pan = std::clamp (((float) n - 62.0f) / 40.0f, -0.6f, 0.6f);
+    }
+
+    static float turn (float& p, float inc) { p += inc; p -= std::floor (p); return p; }
+    static float saw (float& p, float inc)
+    {
+        turn (p, inc);
+        float y = 2 * p - 1;
+        if (p < inc) { const float t = p / inc; y -= t + t - t * t - 1; }
+        else if (p > 1 - inc) { const float t = (p - 1) / inc; y -= t * t + t + t + 1; }
+        return y;
+    }
+
+    void add (float* l, float* r, int n, int kind, double sr, float softness, float release, float bright, float bend)
+    {
+        const float hz = 440.0f * std::exp2 (((float) note - 69.0f) / 12.0f) * bend, inc = std::min (0.45f, hz / (float) sr), dt = 1.0f / (float) sr;
+        const float slowest = kind == pad || kind == choir ? 0.02f : kind == reed ? 0.008f : 0.0015f;
+        const float up = 1.0f - std::exp (-dt / (slowest + 0.7f * softness * softness)), down = 1.0f - std::exp (-dt * 3.0f / release);
+        const float ringing = kind == keys ? std::exp (-dt / (2.6f * std::exp2 ((60.0f - (float) note) / 24.0f))) : kind == glass ? std::exp (-dt / (2.2f * std::exp2 ((66.0f - (float) note) / 20.0f))) : 1.0f;
+        const float left = std::cos ((pan + 1) * 0.25f * kPi), right = std::sin ((pan + 1) * 0.25f * kPi);
+        const float cut = Svf::coef (std::min (15000.0f, hz * (1.2f + 5 * bright) + 250 + 5200 * bright * bright * (0.5f + 0.5f * vel)), sr);
+        const float f1 = Svf::coef (lerp (420, 760, bright), sr), f2 = Svf::coef (lerp (900, 1250, bright), sr), f3 = Svf::coef (2850, sr);
+        // Near the top of the hearing range, modulated tones would fold back down.
+        const float room = clamp01 ((0.30f - inc * 3.0f) * 6.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            env += (held ? up : down) * ((held ? 1.0f : 0.0f) - env);
+            fall *= ringing;
+            age += dt;
+            float x = 0;
+            switch (kind)
+            {
+                case keys:
+                {
+                    // Two tuned bars: one warm, one a short bell on the attack.
+                    const float bell = std::sin (kTau * turn (phase[1], std::min (0.45f, inc * 14))) * std::exp (-age * 16) * (0.15f + 0.9f * bright) * vel * room;
+                    const float warm = std::sin (kTau * turn (phase[2], inc)) * (0.35f + 1.5f * bright * vel) * (0.25f + 0.75f * fall);
+                    x = 0.50f * fall * (std::sin (kTau * turn (phase[0], inc) + warm * vel) + 0.45f * std::sin (kTau * phase[0] + bell));
+                    break;
+                }
+                case pad:
+                    x = saw (phase[0], inc * 1.0035f) + saw (phase[1], inc * 0.9968f) + 0.6f * saw (phase[2], inc * 0.5f);
+                    filter[0].tick (x * 0.34f, cut, 1.2f);
+                    x = filter[0].lp;
+                    break;
+                case organ:
+                {
+                    turn (phase[0], inc * 0.5f);
+                    const float p = kTau * phase[0];
+                    x = 0.34f * std::sin (p) + 0.40f * std::sin (2 * p) + 0.22f * std::sin (3 * p) + bright * (0.24f * std::sin (4 * p) + 0.16f * std::sin (6 * p) + (inc < 0.08f ? 0.12f * std::sin (8 * p) : 0.0f));
+                    x += 0.25f * std::exp (-age * 90) * std::sin (9 * p);
+                    x *= 0.75f;
+                    break;
+                }
+                case glass:
+                {
+                    const float strike = std::exp (-age * 5);
+                    x = std::sin (kTau * turn (phase[0], inc) + (0.2f + 1.8f * bright) * strike * room * std::sin (kTau * turn (phase[1], std::min (0.45f, inc * 3.501f))));
+                    x = 0.55f * fall * (x + 0.35f * fall * std::sin (kTau * turn (phase[2], std::min (0.45f, inc * 2.003f))));
+                    break;
+                }
+                case reed:
+                {
+                    const float a = saw (phase[0], inc), b = saw (phase[1], inc * 1.0065f);
+                    float half = phase[0] + 0.32f; half -= std::floor (half);
+                    x = 0.4f * (a - (2 * half - 1)) + 0.3f * b;
+                    filter[0].tick (x * 0.6f, cut, 0.9f);
+                    filter[1].tick (filter[0].lp, Svf::coef (1100 + 900 * bright, sr), 0.8f);
+                    x = 0.65f * filter[0].lp + 0.45f * filter[1].bp;
+                    break;
+                }
+                case choir:
+                {
+                    x = 0.5f * (saw (phase[0], inc * 1.004f) + saw (phase[1], inc * 0.9962f)) + 0.35f * saw (phase[2], inc * 1.0011f);
+                    filter[0].tick (x, f1, 0.22f); filter[1].tick (x, f2, 0.16f); filter[2].tick (x, f3, 0.12f);
+                    x = 1.4f * (0.34f * filter[0].bp + 0.20f * filter[1].bp + 0.07f * (0.4f + bright) * filter[2].bp + 0.05f * filter[0].lp);
+                    break;
+                }
+            }
+            x *= env * (0.35f + 0.65f * vel) * 0.30f;
+            l[i] += x * left;
+            r[i] += x * right;
+        }
+        if ((! held && env < 2.0e-5f) || fall < 2.0e-5f) on = false;
+    }
+};
+
+//==============================================================================
+class Swoon : public Plugin
+{
+public:
+    Swoon() : Plugin (makeInfo()) { for (auto& s : lit) s = 0; }
+    std::unique_ptr<Canvas> createCanvas() override;
+
+    std::atomic<uint8_t> lit[128];                    // notes sounding now, for the picture
+    std::atomic<int> fromWindow { -1 };               // key held with the mouse
+    std::atomic<int> lastKey { -1 };
+    std::atomic<unsigned> lowKeys { 0 };
+
+    Built build (int note, unsigned forced) const { return chordFor (note, (int) val (root), (int) val (scale), val (colour), val (strange), (int) val (shape), forced); }
+
+    // Everything played since the last long pause, as a MIDI file.
+    juce::File writeMidi() const
+    {
+        const uint32_t end = logged.load (std::memory_order_acquire);
+        uint32_t begin = end;
+        while (begin > 0 && end - begin < kLog - 8)
+        {
+            const auto &e = log[(begin - 1) % kLog];
+            if (begin < end) { const auto& after = log[begin % kLog]; if (after.at < e.at - 0.01 || after.at > e.at + 16) break; }
+            --begin;
+        }
+        while (begin < end && log[begin % kLog].velocity == 0) ++begin;
+        if (begin >= end) return {};
+        const double start = std::floor (log[begin % kLog].at / 4 + 1.0e-6) * 4;
+        juce::MidiMessageSequence track;
+        track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / std::max (1.0, transport.bpm))));
+        for (uint32_t i = begin; i < end; ++i)
+        {
+            const auto& e = log[i % kLog];
+            const double t = std::max (0.0, std::round ((e.at - start) * 960));
+            track.addEvent (e.velocity > 0 ? juce::MidiMessage::noteOn (1, e.note, e.velocity) : juce::MidiMessage::noteOff (1, e.note), t);
+        }
+        track.updateMatchedPairs();
+        juce::MidiFile midi;
+        midi.setTicksPerQuarterNote (960);
+        midi.addTrack (track);
+        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("LibreDSP").getChildFile ("Swoon chords.mid");
+        file.getParentDirectory().createDirectory();
+        file.deleteFile();
+        if (auto stream = file.createOutputStream()) midi.writeTo (*stream, 0);
+        return file;
+    }
+
+private:
+    struct Held { int key = -1, count = 0, step = 0; float velocity = 0; int notes[kMost] {}; bool down = false; double since = 0; };
+    struct Due { int64_t at = -1; int note = 0, owner = -1; float velocity = 0; };   // velocity 0: note off
+
+    bool keepAwake() const override
+    {
+        for (auto& h : held) if (h.key >= 0) return true;
+        for (auto& d : due) if (d.at >= 0) return true;
+        return fromWindow.load (std::memory_order_relaxed) >= 0 || mouseKey >= 0;
+    }
+
+    void prepareDsp() override
+    {
+        for (auto& c : tape) c.prepare ((int) (0.06 * sr));
+        for (auto& c : room) c.prepare ((int) (0.09 * sr));
+        for (auto& h : held) h = {};
+        pedal = false;
+        lowHeld = 0;
+        lastCount = 0;
+        mouseKey = -1;
+    }
+
+    void resetDsp() override
+    {
+        for (auto& t : tones) t.on = false;
+        for (auto& c : tape) c.clear();
+        for (auto& c : room) c.clear();
+        for (auto& d : damp) d = {};
+        for (auto& d : due) d.at = -1;
+        for (auto& c : counts) c = 0;
+        for (auto& s : lit) s = 0;
+        for (auto& h : held) h = {};
+        depth.reset();
+        clock = 0; quarter = 0; lfo = lfo2 = 0;
+    }
+
+    void noteEvent (const juce::MidiMessage& m, int offset) override
+    {
+        if (m.isNoteOn())
+        {
+            if (const int k = m.getNoteNumber() - kLowKeys; k >= 0 && k < kLowCount) { lowHeld |= 1u << k; lowKeys = lowHeld; }
+            else press (m.getNoteNumber(), m.getFloatVelocity(), offset);
+        }
+        else if (m.isNoteOff())
+        {
+            if (const int k = m.getNoteNumber() - kLowKeys; k >= 0 && k < kLowCount) { lowHeld &= ~(1u << k); lowKeys = lowHeld; }
+            else for (auto& h : held) if (h.key == m.getNoteNumber() && h.down) { h.down = false; if (! pedal) letGo (h, offset); }
+        }
+        else if (m.isSustainPedalOn()) pedal = true;
+        else if (m.isSustainPedalOff()) { pedal = false; for (auto& h : held) if (h.key >= 0 && ! h.down) letGo (h, offset); }
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) { for (auto& h : held) if (h.key >= 0) letGo (h, offset); }
+        else if (m.isPitchWheel()) { bend = std::exp2 ((float) (m.getPitchWheelValue() - 8192) / 8192.0f / 6.0f); send (m, offset); }
+        else if (! m.isSustainPedalOn()) send (m, offset);
+    }
+
+    void press (int key, float velocity, int offset)
+    {
+        for (auto& h : held) if (h.key == key) letGo (h, offset);
+        Held* slot = nullptr;
+        bool alone = true;
+        for (auto& h : held) { if (h.key < 0 && slot == nullptr) slot = &h; alone &= h.key < 0; }
+        if (slot == nullptr) { letGo (held[0], offset); slot = &held[0]; }
+        auto& h = *slot;
+        const auto b = build (key, lowHeld);
+        h = {};
+        h.key = key;
+        h.down = true;
+        h.velocity = velocity;
+        h.count = voice (b, key, val (openness), val (smooth), val (bassNote) > 0.5f, last, lastCount, h.notes);
+        // Bass notes don't take part in the next chord's voice leading.
+        const int skip = val (bassNote) > 0.5f && h.count > 1 && h.notes[1] - h.notes[0] > 2 && h.notes[0] < 44 ? 1 : 0;
+        lastCount = h.count - skip;
+        std::copy_n (h.notes + skip, lastCount, last);
+        lastKey.store (key, std::memory_order_relaxed);
+
+        const int how = (int) val (motion);
+        if (alone && ! transport.playing) quarter = 0;
+        if (how <= strumDown)
+        {
+            const double gap = 0.001 * val (strum) * sr;
+            for (int i = 0; i < h.count; ++i)
+            {
+                const int order = how == strumDown ? h.count - 1 - i : i;
+                // Strums speed up a little on the way, and the top note sings.
+                const double wait = gap * i * (1.0 - 0.03 * i);
+                plan (offset + (int64_t) wait, h.notes[order], velocity * (order == h.count - 1 ? 1.0f : 0.86f) * (0.96f + 0.08f * rng.uni()), key);
+            }
+        }
+        else
+            h.since = -1;   // waits for the clock
+    }
+
+    void letGo (Held& h, int offset)
+    {
+        const int key = h.key;
+        h = {};
+        for (auto& d : due)
+            if (d.at >= 0 && d.owner == key && d.velocity > 0) d.at = -1;
+        for (auto& s : owned)
+            if (s.owner == key) { off (s.note, offset); s.owner = -1; }
+        for (auto& d : due) if (d.at >= 0 && d.owner == key) d.at = -1;
+    }
+
+    void plan (int64_t wait, int note, float velocity, int owner)
+    {
+        for (auto& d : due) if (d.at < 0) { d = { clock + wait, note, owner, velocity }; return; }
+    }
+
+    void on (int note, float velocity, int owner, int offset)
+    {
+        for (auto& s : owned) if (s.owner == owner && s.note == note) { off (note, offset); s.owner = -1; }
+        if (counts[note] > 0) send (juce::MidiMessage::noteOff (1, note), offset);
+        ++counts[note];
+        send (juce::MidiMessage::noteOn (1, note, std::clamp (velocity, 0.02f, 1.0f)), offset);
+        remember (note, velocity);
+        for (auto& s : owned) if (s.owner < 0) { s = { note, owner }; break; }
+        lit[note].store (1, std::memory_order_relaxed);
+        if (starts < 64) queue[starts++] = { note, velocity, offset };
+    }
+
+    void off (int note, int offset)
+    {
+        if (counts[note] == 0 || --counts[note] > 0) return;
+        send (juce::MidiMessage::noteOff (1, note), offset);
+        remember (note, 0);
+        lit[note].store (0, std::memory_order_relaxed);
+        if (starts < 64) queue[starts++] = { note, 0, offset };
+    }
+
+    void remember (int note, float velocity)
+    {
+        const auto i = logged.load (std::memory_order_relaxed);
+        log[i % kLog] = { transport.playing ? transport.ppq : free, note, velocity };
+        logged.store (i + 1, std::memory_order_release);
+    }
+
+    void render (float* l, float* r, int n) override
+    {
+        if (const int k = fromWindow.load (std::memory_order_relaxed); k != mouseKey)
+        {
+            if (mouseKey >= 0) for (auto& h : held) if (h.key == mouseKey) letGo (h, 0);
+            mouseKey = k;
+            if (k >= 0) press (k, 0.75f, 0);
+        }
+
+        // Arps and pulses, on the project's beat when it runs and on their own when it doesn't.
+        const int how = (int) val (motion);
+        const double perSample = transport.bpm / 60.0 / sr, length = rates[(int) val (rate)];
+        const double q0 = transport.playing ? transport.ppq : quarter, q1 = q0 + n * perSample;
+        if (how > strumDown)
+        {
+            const double shift = how == offbeats ? 0.5 * length : 0;
+            const auto beat = (int64_t) std::ceil ((q0 - shift) / length - 1.0e-9);
+            const double at = (double) beat * length + shift;
+            const bool now = at < q1;
+            for (auto& h : held)
+            {
+                if (h.key < 0) continue;
+                const bool fresh = h.since < 0 && how != offbeats && ! now && transport.playing && std::fmod (q0, length) < 0.35 * length;   // pressed a touch late: play right away
+                if (! now && ! fresh) continue;
+                h.since = 0;
+                const int offset = now ? std::clamp ((int) ((at - q0) / perSample), 0, n - 1) : 0;
+                const auto lasting = (int64_t) (length * 0.62 / perSample);
+                if (how == pulse || how == offbeats)
+                {
+                    const float accent = how == offbeats || h.step % 4 == 0 ? 1.0f : h.step % 2 == 0 ? 0.8f : 0.62f;
+                    for (int i = 0; i < h.count; ++i) { plan (offset, h.notes[i], h.velocity * accent, h.key); plan (offset + lasting, h.notes[i], 0, h.key); }
+                }
+                else
+                {
+                    const int i = how == arpUp ? h.step % h.count : how == arpDown ? h.count - 1 - h.step % h.count : (int) (rng.uni() * 0.999f * (float) h.count);
+                    plan (offset, h.notes[i], h.velocity * (h.step % 4 == 0 ? 1.0f : 0.78f), h.key);
+                    plan (offset + lasting, h.notes[i], 0, h.key);
+                }
+                ++h.step;
+            }
+        }
+        quarter += n * perSample;
+        free += n * perSample;
+
+        // In order of time, endings first.
+        for (;;)
+        {
+            Due* next = nullptr;
+            for (auto& d : due)
+                if (d.at >= 0 && d.at < clock + n && (next == nullptr || d.at < next->at || (d.at == next->at && d.velocity == 0 && next->velocity > 0))) next = &d;
+            if (next == nullptr) break;
+            const auto d = *next;
+            next->at = -1;
+            const int offset = (int) std::max<int64_t> (0, d.at - clock);
+            if (d.velocity > 0) on (d.note, d.velocity, d.owner, offset);
+            else for (auto& s : owned) if (s.owner == d.owner && s.note == d.note) { off (d.note, offset); s.owner = -1; break; }
+        }
+        clock += n;
+
+        std::fill_n (l, n, 0.0f);
+        std::fill_n (r, n, 0.0f);
+        const int kind = (int) val (sound);
+        std::stable_sort (queue, queue + starts, [] (auto& a, auto& b) { return a.offset < b.offset; });
+        const float amount = val (wobble);
+        lfo += 0.7f * (float) n / (float) sr; lfo -= std::floor (lfo);
+        lfo2 += 5.3f * (float) n / (float) sr; lfo2 -= std::floor (lfo2);
+        int done = 0;
+        auto run = [&] (int until)
+        {
+            if (kind != notesOnly && until > done)
+                for (auto& t : tones) if (t.on) t.add (l + done, r + done, until - done, kind, sr, val (soft), val (ring), val (tone), bend);
+            done = std::max (done, until);
+        };
+        for (int i = 0; i < starts; ++i)
+        {
+            run (queue[i].offset);
+            if (queue[i].velocity > 0)
+            {
+                Tone* t = nullptr;
+                for (auto& v : tones) if (v.on && v.note == queue[i].note) { t = &v; break; }
+                if (t == nullptr) for (auto& v : tones) if (! v.on) { t = &v; break; }
+                if (t == nullptr) { t = &tones[0]; for (auto& v : tones) if (v.env * v.fall < t->env * t->fall) t = &v; }
+                t->start (queue[i].note, queue[i].velocity, rng);
+            }
+            else
+                for (auto& v : tones) if (v.on && v.note == queue[i].note) v.held = false;
+        }
+        run (n);
+        starts = 0;
+        if (kind == notesOnly) return;
+
+        // Chorus that turns into a failing tape machine, then a little air.
+        const float slow = std::sin (kTau * lfo), quick = std::sin (kTau * lfo2);
+        depth.set ((float) sr * 0.001f * (1.6f * amount + 3.2f * amount * amount * amount * (0.7f + 0.5f * quick)), ctl, n);
+        const float wet = std::min (0.5f, 0.9f * amount), a = OnePole::coef (4500, sr);
+        for (int i = 0; i < n; ++i)
+        {
+            const float d = depth.next();
+            const float part = (float) i / (float) n * 0.7f * (float) n / (float) sr;
+            const float turn = kTau * (lfo + part - 0.7f * (float) n / (float) sr);
+            tape[0].push (l[i]); tape[1].push (r[i]);
+            const float base = 0.004f * (float) sr + 1.6f * depth.v;
+            const float cl = tape[0].read (base + d * std::sin (turn)), cr = tape[1].read (base + d * std::sin (turn + 1.9f));
+            // Past halfway the straight sound goes away and only the tape is left.
+            const float straight = 1.0f - smoothstep (clamp01 (amount * 2 - 1));
+            l[i] = l[i] * straight * (1 - wet) + cl * (wet + (1 - wet) * (1 - straight));
+            r[i] = r[i] * straight * (1 - wet) + cr * (wet + (1 - wet) * (1 - straight));
+
+            static constexpr float ms[4] { 31.7f, 41.3f, 53.9f, 67.1f };
+            float o[4], sum = 0;
+            for (int k = 0; k < 4; ++k) { o[k] = damp[k].lp (room[k].at ((int) (0.001f * ms[k] * (float) sr)), a); sum += o[k]; }
+            const float in = 0.5f * (l[i] + r[i]);
+            for (int k = 0; k < 4; ++k) room[k].push (in + 0.80f * (o[k] - 0.5f * sum));
+            l[i] += 0.13f * (o[0] - o[2]);
+            r[i] += 0.13f * (o[1] - o[3]);
+            for (float* x : { l + i, r + i }) *x = *x * 1.35f / std::sqrt (1 + *x * *x * 1.8f);
+        }
+        (void) slow;
+    }
+
+    struct Start { int note; float velocity; int offset; };
+    struct Owned { int note = 0, owner = -1; };
+    static constexpr uint32_t kLog = 8192;
+    struct Logged { double at; int note; float velocity; };
+
+    Tone tones[40];
+    Held held[8];
+    Due due[256];
+    Owned owned[128];
+    Start queue[64] {};
+    Logged log[kLog] {};
+    std::atomic<uint32_t> logged { 0 };
+    int counts[128] {}, last[kMost] {}, lastCount = 0, starts = 0, mouseKey = -1;
+    unsigned lowHeld = 0;
+    bool pedal = false;
+    int64_t clock = 0;
+    double quarter = 0, free = 0;
+    float bend = 1, lfo = 0, lfo2 = 0;
+    Ring tape[2], room[4];
+    OnePole damp[4];
+    Ctl depth;
+    Rng rng;
+};
+
+//==============================================================================
+struct SwoonCanvas : Canvas
+{
+    explicit SwoonCanvas (Swoon& s) : Canvas (s), swoon (s), rootBox (s, "root"), scaleBox (s, "scale"), soundBox (s, "sound"), motionBox (s, "motion"), rateBox (s, "rate"), bass (s, "bass", "Bass"),
+        drag (s.info.theme, "Drag what I played", "Drag your chords into the project as MIDI, back to the last long pause.", [&s] { return s.writeMidi(); })
+    {
+        for (auto* c : std::initializer_list<juce::Component*> { &rootBox, &scaleBox, &soundBox, &motionBox, &rateBox, &bass, &drag }) addAndMakeVisible (*c);
+        getProperties().set ("hint", "Click a key to hear its chord. The buttons force a kind of chord, and so do keys C1 to G#1 while you hold them.");
+    }
+
+    void resized() override
+    {
+        auto top = getLocalBounds().reduced (22, 0).withTrimmedTop (12).removeFromTop (26);
+        rootBox.setBounds (top.removeFromLeft (92));    top.removeFromLeft (8);
+        scaleBox.setBounds (top.removeFromLeft (134));  top.removeFromLeft (8);
+        soundBox.setBounds (top.removeFromLeft (130));  top.removeFromLeft (8);
+        motionBox.setBounds (top.removeFromLeft (112)); top.removeFromLeft (8);
+        rateBox.setBounds (top.removeFromLeft (108));   top.removeFromLeft (8);
+        bass.setBounds (top.removeFromLeft (58));
+        drag.setBounds (top.removeFromRight (158));
+    }
+
+    juce::Rectangle<float> board() const { return getLocalBounds().toFloat().reduced (22, 0).withTrimmedTop (150).withTrimmedBottom (12); }
+    juce::Rectangle<float> button (int i) const { return { 878.0f - 62.0f * (float) (10 - i) + 4, 82, 58, 34 }; }
+
+    static constexpr int kFirst = 36, kWhites = 35;   // five octaves
+    static int white (int i) { static constexpr int w[7] { 0, 2, 4, 5, 7, 9, 11 }; return kFirst + 12 * (i / 7) + w[i % 7]; }
+    static bool isBlack (int n) { const int p = n % 12; return p == 1 || p == 3 || p == 6 || p == 8 || p == 10; }
+    juce::Rectangle<float> keyArea (int n) const
+    {
+        const auto b = board();
+        const float w = b.getWidth() / kWhites;
+        static constexpr float slot[12] { 0, 0.65f, 1, 1.75f, 2, 3, 3.62f, 4, 4.7f, 5, 5.78f, 6 };
+        const float x = b.getX() + w * (7.0f * (float) ((n - kFirst) / 12) + slot[n % 12]);
+        return isBlack (n) ? juce::Rectangle<float> (x, b.getY(), w * 0.6f, b.getHeight() * 0.6f) : juce::Rectangle<float> (x, b.getY(), w - 1.5f, b.getHeight());
+    }
+    int keyAt (juce::Point<float> p) const
+    {
+        for (int black : { 1, 0 })
+            for (int n = kFirst; n <= white (kWhites - 1); ++n)
+                if (isBlack (n) == (black == 1) && keyArea (n).contains (p)) return n;
+        return -1;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& t = plugin.info.theme;
+        g.fillAll (t.ground.interpolatedWith (juce::Colours::black, 0.16f));
+
+        const int last = swoon.lastKey.load();
+        const auto built = last >= 0 ? swoon.build (last, swoon.lowKeys.load()) : Built();
+        g.setColour (t.ink);
+        g.setFont (serif (46.0f));
+        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 62, 300, 70), juce::Justification::centredLeft);
+
+        const int forced = (int) swoon.val (shape);
+        const unsigned lowKeys = swoon.lowKeys.load();
+        g.setFont (sans (15.0f));
+        for (int i = 0; i < 10; ++i)
+        {
+            const bool on = i == forced || (i > 0 && (lowKeys >> (i - 1) & 1u) != 0);
+            g.setColour (on ? t.accent : t.ink.withAlpha (button (i).contains (getMouseXYRelative().toFloat()) ? 0.22f : 0.12f));
+            g.fillRoundedRectangle (button (i), 3);
+            g.setColour (on ? t.ground : t.ink);
+            g.drawText (shapeNames[i], button (i), juce::Justification::centred);
+        }
+
+        const auto& s = scales[(int) swoon.val (scale)];
+        const int key = (int) swoon.val (root);
+        for (int black : { 0, 1 })
+            for (int n = kFirst; n <= white (kWhites - 1); ++n)
+            {
+                if (isBlack (n) != (black == 1)) continue;
+                const auto area = keyArea (n);
+                const bool lit = swoon.lit[n].load() != 0, mine = inScale (((n - key) % 12 + 12) % 12, s) >= 0;
+                g.setColour (lit ? t.accent : black == 1 ? t.ground.interpolatedWith (juce::Colours::black, 0.55f) : t.ink.withMultipliedBrightness (mine ? 1.0f : 0.72f));
+                g.fillRoundedRectangle (area, 2);
+                if (black == 1) { g.setColour (t.ground.interpolatedWith (juce::Colours::black, 0.16f)); g.drawRoundedRectangle (area, 2, 1.5f); }
+                if (mine && ! lit)
+                {
+                    g.setColour ((black == 1 ? t.ink : t.ground).withAlpha ((n - key) % 12 == 0 ? 0.95f : 0.4f));
+                    g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre ({ area.getCentreX(), area.getBottom() - 11 }));
+                }
+                if (n % 12 == key && black == 0 && ! lit)
+                {
+                    g.setColour (t.ground);
+                    g.setFont (sans (14.0f));
+                    g.drawText (noteName (n), area.withTrimmedBottom (18).removeFromBottom (18), juce::Justification::centred);
+                }
+            }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < 10; ++i)
+            if (button (i).contains (e.position)) { plugin.setParam ("shape", i == (int) swoon.val (shape) ? 0.0f : (float) i); return; }
+        swoon.fromWindow = keyAt (e.position);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (swoon.fromWindow.load() >= 0) if (const int k = keyAt (e.position); k >= 0) swoon.fromWindow = k; }
+    void mouseUp (const juce::MouseEvent&) override { swoon.fromWindow = -1; }
+    ~SwoonCanvas() override { swoon.fromWindow = -1; }
+
+    Swoon& swoon;
+    Picker rootBox, scaleBox, soundBox, motionBox, rateBox;
+    Switch bass;
+    Handle drag;
+};
+
+std::unique_ptr<Canvas> Swoon::createCanvas() { return std::make_unique<SwoonCanvas> (*this); }
+} // namespace
+
+LDSP_EXPORT (Swoon)

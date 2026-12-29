@@ -33,11 +33,25 @@ juce_add_binary_data(ldsp_fonts SOURCES
 
 set(LDSP_SHARED
   ${CMAKE_CURRENT_SOURCE_DIR}/shared/plugin.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/shared/editor.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/shared/editor.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/shared/player.cpp)
 set(LDSP_PLUGIN_SOURCES "")
 set(LDSP_FAST_MATH $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:fast,-ffast-math>)
 
+# Options after the description: INSTRUMENT, NOTES_IN, NOTES_OUT. They have to match the plugin's Info.
 function(ldsp_plugin name code categories description)
+  cmake_parse_arguments(ARG "INSTRUMENT;NOTES_IN;NOTES_OUT" "" "" ${ARGN})
+  foreach(option INSTRUMENT NOTES_IN NOTES_OUT)
+    if(ARG_${option})
+      set(ARG_${option} TRUE)
+    else()
+      set(ARG_${option} FALSE)
+    endif()
+  endforeach()
+  set(kind Fx)
+  if(ARG_INSTRUMENT)
+    set(kind Instrument)
+  endif()
   string(TOLOWER ${name} lower)
   set(source ${CMAKE_CURRENT_SOURCE_DIR}/plugins/${lower}/${lower}.cpp)
   set(formats VST3)
@@ -53,7 +67,10 @@ function(ldsp_plugin name code categories description)
     PLUGIN_MANUFACTURER_CODE Ldsp
     PLUGIN_CODE ${code}
     FORMATS ${formats}
-    VST3_CATEGORIES Fx ${categories}
+    IS_SYNTH ${ARG_INSTRUMENT}
+    NEEDS_MIDI_INPUT ${ARG_NOTES_IN}
+    NEEDS_MIDI_OUTPUT ${ARG_NOTES_OUT}
+    VST3_CATEGORIES ${kind} ${categories}
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
   target_sources(${name} PRIVATE ${source} ${LDSP_SHARED})
@@ -73,6 +90,10 @@ ldsp_plugin(Throng Thrg Modulation "Flocking chorus, doubler and widener")
 ldsp_plugin(Flurry Flry Delay      "Granular delay")
 ldsp_plugin(Suede  Sued EQ         "Resonance smoother that can also ring")
 ldsp_plugin(Zinc   Zinc Filter     "Phase dispersion with feedback")
+ldsp_plugin(Lilt   Lilt Pitch\ Shift "Playable vocal harmonizer" NOTES_IN)
+ldsp_plugin(Racket Rckt Generator  "Drummer that listens to the song" NOTES_OUT)
+ldsp_plugin(Prowl  Prwl Generator  "Bass player that listens to the song" NOTES_IN NOTES_OUT)
+ldsp_plugin(Swoon  Swon Synth      "One-finger chords" INSTRUMENT NOTES_IN NOTES_OUT)
 
 # Every plugin in one program: tests, speed measurements, renders and window screenshots.
 juce_add_console_app(lab PRODUCT_NAME "lab")

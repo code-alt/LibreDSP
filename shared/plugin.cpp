@@ -78,9 +78,10 @@ static std::unique_ptr<juce::RangedAudioParameter> makeParam (const Param& p)
 
 static Info complete (Info i)
 {
-    i.params.push_back (noDice (knob ("mix", "Mix", 0, 1, i.defaultMix, Unit::percent,
-                                      i.mixLaw == MixLaw::balance ? "Original against effect. In the middle both are at full level."
-                                                                  : "Original against effect.")));
+    if (! i.instrument)
+        i.params.push_back (noDice (knob ("mix", "Mix", 0, 1, i.defaultMix, Unit::percent,
+                                          i.mixLaw == MixLaw::balance ? "Original against effect. In the middle both are at full level."
+                                                                      : "Original against effect.")));
     i.params.push_back (noDice (knob ("out", "Output", -24, 12, 0, Unit::db, "Level after everything else.")));
     i.params.push_back (noDice (offPanel (toggle ("bypass", "Bypass", false, "Pass the original through untouched."))));
 
@@ -107,6 +108,8 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout (const Inf
 
 juce::AudioProcessor::BusesProperties Plugin::makeBuses (const Info& i)
 {
+    if (i.instrument)
+        return BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
     auto b = BusesProperties()
                  .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                  .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
@@ -120,7 +123,7 @@ Plugin::Plugin (Info i)
 {
     for (auto& p : info.params)
         raw.push_back (state.getRawParameterValue (p.id));
-    mixValue = state.getRawParameterValue ("mix");
+    if (! info.instrument) mixValue = state.getRawParameterValue ("mix");
     outValue = state.getRawParameterValue ("out");
     bypassValue = state.getRawParameterValue ("bypass");
 }
@@ -131,6 +134,8 @@ bool Plugin::isBusesLayoutSupported (const BusesLayout& l) const
 {
     const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
     const auto mono = juce::AudioChannelSet::mono(), stereo = juce::AudioChannelSet::stereo();
+    if (info.instrument)
+        return in.isDisabled() && (out == stereo || out == mono);
     if (! (out == stereo && (in == stereo || in == mono)) && ! (out == mono && in == mono))
         return false;
     if (l.inputBuses.size() > 1)
@@ -152,6 +157,9 @@ void Plugin::prepareToPlay (double rate, int)
     for (auto* c : { &wetGain, &dryGain, &outGain, &active, &gate })
         c->reset();
     resetDsp();
+    notesGoingOut.ensureSize (8192);
+    std::memset (sounding, 0, sizeof (sounding));
+    muted = false;
     quietFor = 0;
     asleep = false;
     wasBypassed = false;
@@ -161,14 +169,39 @@ void Plugin::prepareToPlay (double rate, int)
 
 void Plugin::handleAsyncUpdate() { setLatencySamples (latency.load()); }
 
-void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void Plugin::send (const juce::MidiMessage& m, int offset)
+{
+    if (muted) return;
+    if (m.isNoteOnOrOff())
+    {
+        auto& count = sounding[m.getChannel() - 1][m.getNoteNumber()];
+        if (m.isNoteOn()) count = (uint8_t) std::min (255, count + 1);
+        else if (count > 0) --count;
+    }
+    notesGoingOut.addEvent (m, chunkStart + std::max (0, offset));
+}
+
+void Plugin::releaseNotes (int offset)
+{
+    for (int c = 0; c < 16; ++c)
+        for (int k = 0; k < 128; ++k)
+            if (sounding[c][k] > 0)
+            {
+                notesGoingOut.addEvent (juce::MidiMessage::noteOff (c + 1, k), chunkStart + std::max (0, offset));
+                sounding[c][k] = 0;
+            }
+}
+
+void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
 
     auto in = getBusBuffer (buffer, true, 0);
     auto out = getBusBuffer (buffer, false, 0);
-    if (in.getNumChannels() == 0 || out.getNumChannels() == 0)
+    if ((in.getNumChannels() == 0 && ! info.instrument) || out.getNumChannels() == 0)
         return;
+    notesGoingOut.clear();
+    auto nextNote = midi.cbegin();
 
     juce::AudioBuffer<float> key;
     if (getBusCount (true) > 1 && getBus (true, 1)->isEnabled())
@@ -182,9 +215,16 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
             transport.playing = pos->getIsPlaying();
             if (auto ppq = pos->getPpqPosition(); ppq.hasValue() && transport.playing)
                 transport.ppq = *ppq;
+            if (auto sig = pos->getTimeSignature(); sig.hasValue() && sig->numerator > 0 && sig->denominator > 0)
+            {
+                transport.barLength = 4.0 * sig->numerator / sig->denominator;
+                transport.beatUnit = sig->denominator;
+            }
+            if (auto bar = pos->getPpqPositionOfLastBarStart(); bar.hasValue())
+                transport.bar = *bar;
         }
 
-    const float mix = mixValue->load(), outTarget = fromDb (outValue->load());
+    const float mix = mixValue != nullptr ? mixValue->load() : 1.0f, outTarget = fromDb (outValue->load());
     const bool bypassed = bypassValue->load() > 0.5f;
     const float wetTarget = info.mixLaw == MixLaw::balance ? std::min (1.0f, 2.0f * mix) : mix;
     const float dryTarget = info.mixLaw == MixLaw::balance ? std::min (1.0f, 2.0f - 2.0f * mix) : 1.0f - mix;
@@ -214,19 +254,32 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
         const int delay = latency.load (std::memory_order_relaxed);
         for (int c = 0; c < 2; ++c)
         {
-            const float* src = in.getReadPointer (std::min (c, in.getNumChannels() - 1), pos);
+            const float* src = in.getNumChannels() > 0 ? in.getReadPointer (std::min (c, in.getNumChannels() - 1), pos) : nullptr;
             for (int i = 0; i < n; ++i)
             {
-                const float x = isBad (src[i]) ? 0.0f : src[i];
+                const float x = src == nullptr || isBad (src[i]) ? 0.0f : src[i];
                 wet[c][i] = x;
                 peak = std::max (peak, std::fabs (x));
                 dryRing[c].push (x);
                 dry[c][i] = beside[c][i] = dryRing[c].at (delay);
             }
             if (key.getNumChannels() > 0)
-                std::copy_n (key.getReadPointer (std::min (c, key.getNumChannels() - 1), pos), n, keyCopy[c]);
+            {
+                const float* k = key.getReadPointer (std::min (c, key.getNumChannels() - 1), pos);
+                for (int i = 0; i < n; ++i) keyCopy[c][i] = isBad (k[i]) ? 0.0f : k[i];
+            }
             else
                 std::copy_n (wet[c], n, keyCopy[c]);
+        }
+        if (info.notesOut && key.getNumChannels() > 0)
+        {
+            // Some hosts connect the sidechain whether or not anything feeds it. A player must not sit
+            // listening to nothing, so it hears the track until the sidechain makes a sound, and again if it stops for long.
+            float loudest = 0;
+            for (auto& side : keyCopy) for (int i = 0; i < n; ++i) loudest = std::max (loudest, std::fabs (side[i]));
+            sideSilentFor = loudest > 1.0e-4f ? 0 : std::min (sideSilentFor + n, 1.0e9);
+            if (sideSilentFor > 4 * sr)
+                for (int c = 0; c < 2; ++c) std::copy_n (wet[c], n, keyCopy[c]);
         }
         dryL = dry[0]; dryR = dry[1];
         mixL = beside[0]; mixR = beside[1];
@@ -234,9 +287,30 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 
         active.set (bypassed ? 0.0f : 1.0f, ctl, n);
         const bool off = bypassed && active.v < 1.0e-4f;
+        chunkStart = pos;
+        if (wasBypassed != off)
+            releaseNotes (0);
         if (wasBypassed && ! off)
             resetDsp();
         wasBypassed = off;
+
+        for (; nextNote != midi.cend() && (*nextNote).samplePosition < pos + n; ++nextNote)
+        {
+            const auto m = (*nextNote).getMessage();
+            const int offset = std::max (0, (*nextNote).samplePosition - pos);
+            if (off && info.notesIn && info.notesOut)
+                send (m, offset);
+            muted = off;
+            noteEvent (m, offset);
+            muted = false;
+            quietFor = 0;
+            asleep.store (false, std::memory_order_relaxed);
+        }
+        if (keepAwake())
+        {
+            quietFor = 0;
+            asleep.store (false, std::memory_order_relaxed);
+        }
 
         if (peak > 1.0e-6f)
         {
@@ -294,6 +368,8 @@ void Plugin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 
         transport.ppq += n * transport.bpm / (60.0 * sr);
     }
+    if (info.notesOut)
+        midi.swapWith (notesGoingOut);
 }
 
 void Plugin::setParam (const juce::String& id, float value)
@@ -347,6 +423,7 @@ void Plugin::getStateInformation (juce::MemoryBlock& block)
 {
     auto copy = state.copyState();
     copy.setProperty ("preset", presetIndex, nullptr);
+    saveExtra (copy);
     if (auto xml = copy.createXml())
         copyXmlToBinary (*xml, block);
 }
@@ -358,6 +435,7 @@ void Plugin::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             presetIndex = std::clamp ((int) tree.getProperty ("preset", 0), 0, std::max (0, (int) info.presets.size() - 1));
+            loadExtra (tree);
             state.replaceState (tree);
             if (getSampleRate() > 0)
                 setLatencySamples (wantedLatency());

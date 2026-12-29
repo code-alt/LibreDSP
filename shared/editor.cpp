@@ -286,7 +286,7 @@ Editor::Editor (Plugin& p) : AudioProcessorEditor (p), plugin (p), look (p.info.
     }
 
     int listed = 0;   // a long list gets a second column, starting at a heading
-    for (juce::String group : { "Everyday", "Stutter", "Drums", "Bass", "Vocals", "Instruments", "Strange" })
+    for (juce::String group : { "Everyday", "Styles", "Stutter", "Drums", "Bass", "Vocals", "Instruments", "Strange" })
     {
         if (std::none_of (p.info.presets.begin(), p.info.presets.end(), [&] (auto& preset) { return preset.group == group; })) continue;
         if (listed > 0 && p.info.presets.size() > 40 && 2 * listed >= (int) p.info.presets.size())
