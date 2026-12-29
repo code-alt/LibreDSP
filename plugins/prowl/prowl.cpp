@@ -9,9 +9,14 @@ namespace
 {
 using namespace ldsp;
 
-enum { wander, busy, lockIn, length, glide, swing, loose, bite, sound, octave, keyChoice, notesIn, firstShared };
+enum { roots, busy, lockIn, length, glide, swing, loose, bite, sound, octave, keyChoice, notesIn, scaleChoice, lineChoice, firstShared };
 enum { finger, pick, mellow, upright, fuzz, sub, boom, analog, reese, notesOnly };   // up to fuzz: recordings
-enum { fromBelow = 1, fromAbove = 2, stepBelow = 3, degree = 40 };   // degree + n: n scale steps above the chord's root
+enum { fromBelow = 1, fromAbove = 2, stepBelow = 3, home = 10, degree = 40 };   // degree + n: n scale steps above the chord's root. home: the key's own root
+enum { lineStyle, rootFifth, octaves, arpeggio, walking, pedalNote };
+
+// Scales to pick from, as semitones above the key's root. The first is the song's own major or minor.
+const std::vector<int> scales[12] { {}, { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 10 },
+                                    { 0, 1, 3, 5, 6, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 2, 4, 7, 9 }, { 0, 3, 5, 7, 10 }, { 0, 3, 5, 6, 7, 10 } };
 
 Info makeInfo()
 {
@@ -23,7 +28,7 @@ Info makeInfo()
     i.notesIn = i.notesOut = true;
     i.canvasHeight = 322;
     i.params = {
-        knob ("wander", "Wander", 0, 1, 0.25f, Unit::percent, "Root notes at zero. Then fifths, octaves and steps into the next chord, then lines with a mind of their own."),
+        knob ("roots", "Roots", 0, 1, 0.75f, Unit::percent, "How much it sticks to the root of each chord. Nothing else at 100%. Lower brings fifths, octaves and steps into the next chord, then lines with a mind of their own."),
         knob ("busy", "Busy", 0, 1, 0.45f, Unit::percent, "How many notes it plays."),
         knob ("lockin", "Lock In", 0, 1, 0.6f, Unit::percent, "How closely it plays with the kick and the low end of what it hears."),
         knob ("length", "Length", 0, 1, 0.6f, Unit::percent, "Short and tight, or held until the next note."),
@@ -35,36 +40,61 @@ Info makeInfo()
         offPanel (noDice (choice ("octave", "Octave", { "Low", "Middle", "High" }, 0, "How low the bass sits."))),
         offPanel (noDice (choice ("key", "Key", keyChoices(), 0, "Listen works it out from the song. Pick one if it gets it wrong."))),
         offPanel (sticky (choice ("notes", "Notes In", { "In: Chords", "In: Kick" }, 0, "What notes sent to Prowl mean while it plays: chords to follow, or a kick drum to play with."))),
+        offPanel (noDice (choice ("scale", "Scale", { "Scale: Song", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Locrian", "Harmonic min", "Major penta", "Minor penta", "Blues" }, 0, "Where the notes between the chord's own come from, counted from the key. Turn Roots down to hear more of it."))),
+        offPanel (choice ("line", "Line", { "Line: Style", "Root and 5th", "Octaves", "Arpeggio", "Walking", "Pedal" }, 0, "What it plays with the rhythm. Style decides by itself. Pedal stays on the key's own root while the chords move.")),
     };
     for (auto& p : playerParams()) i.params.push_back (p);
     auto s = [] (int style) { return (float) (style + 1); };
     i.presets = {
         { "Song Bass", {}, "Everyday" },
-        { "Just The Roots", { { "wander", 0 }, { "busy", .15f }, { "lockin", .4f }, { "length", .85f }, { "glide", 0 }, { "loose", .1f } }, "Everyday" },
-        { "Glued To The Kick", { { "sound", pick }, { "wander", .1f }, { "busy", .5f }, { "lockin", 1 }, { "length", .45f }, { "glide", .05f }, { "loose", .1f } }, "Everyday" },
-        { "Clean Sub", { { "sound", sub }, { "wander", .05f }, { "busy", .25f }, { "length", .9f }, { "bite", .15f }, { "loose", .05f } }, "Everyday" },
-        { "Round And Warm", { { "sound", mellow }, { "wander", .2f }, { "busy", .35f }, { "length", .8f }, { "bite", .35f } }, "Everyday" },
-        { "Radio Pop", { { "style", s (pop) }, { "sound", analog }, { "wander", .2f }, { "busy", .5f }, { "bite", .35f }, { "length", .5f }, { "loose", .05f } }, "Styles" },
-        { "Eighths All Night", { { "style", s (rock) }, { "sound", pick }, { "wander", .15f }, { "busy", .6f }, { "length", .55f }, { "bite", .65f }, { "loose", .3f } }, "Styles" },
-        { "Wall Of Fuzz", { { "style", s (rock) }, { "sound", fuzz }, { "wander", .15f }, { "busy", .5f }, { "length", .8f }, { "bite", .5f }, { "loose", .25f } }, "Styles" },
-        { "Pocket", { { "style", s (rnb) }, { "sound", mellow }, { "wander", .5f }, { "busy", .45f }, { "glide", .3f }, { "loose", .5f }, { "bite", .5f } }, "Styles" },
-        { "Dusty Loop", { { "style", s (boomBap) }, { "sound", upright }, { "wander", .35f }, { "busy", .4f }, { "bite", .35f }, { "loose", .45f }, { "length", .7f } }, "Styles" },
-        { "Sliding Boom", { { "style", s (trap) }, { "sound", boom }, { "wander", .3f }, { "busy", .4f }, { "glide", .65f }, { "length", 1 }, { "bite", .4f }, { "loose", .03f } }, "Styles" },
-        { "Off The Beat", { { "style", s (house) }, { "sound", analog }, { "wander", .25f }, { "busy", .5f }, { "length", .35f }, { "bite", .5f }, { "loose", .03f } }, "Styles" },
-        { "Rolling Reese", { { "style", s (breaks) }, { "sound", reese }, { "wander", .3f }, { "busy", .5f }, { "glide", .3f }, { "length", .95f }, { "bite", .5f } }, "Styles" },
-        { "Sixteenth Funk", { { "style", s (funk) }, { "wander", .55f }, { "busy", .75f }, { "length", .25f }, { "bite", .75f }, { "loose", .3f } }, "Styles" },
-        { "Post-Rock Floor", { { "style", s (postRock) }, { "sound", pick }, { "wander", .1f }, { "busy", .5f }, { "length", .9f }, { "bite", .55f }, { "loose", .3f } }, "Styles" },
-        { "Smoky Upright", { { "style", s (slowBurn) }, { "sound", upright }, { "wander", .6f }, { "busy", .4f }, { "length", .75f }, { "loose", .55f }, { "bite", .5f } }, "Styles" },
-        { "One Long Drone", { { "style", s (postRock) }, { "sound", reese }, { "wander", 0 }, { "busy", 0 }, { "length", 1 }, { "bite", .3f }, { "glide", .5f } }, "Styles" },
-        { "Walks Off", { { "sound", upright }, { "wander", .85f }, { "busy", .65f }, { "lockin", .3f }, { "loose", .4f } }, "Strange" },
-        { "Mind Of Its Own", { { "sound", analog }, { "wander", 1 }, { "busy", .8f }, { "glide", .5f }, { "bite", .7f }, { "length", .5f } }, "Strange" },
-        { "Something Under The Floor", { { "sound", fuzz }, { "wander", .4f }, { "busy", .2f }, { "glide", .9f }, { "length", 1 }, { "bite", .8f } }, "Strange" },
+        { "Just The Roots", { { "roots", 1 }, { "busy", .15f }, { "lockin", .4f }, { "length", .85f }, { "glide", 0 }, { "loose", .1f } }, "Everyday" },
+        { "Glued To The Kick", { { "sound", pick }, { "roots", .9f }, { "busy", .5f }, { "lockin", 1 }, { "length", .45f }, { "glide", .05f }, { "loose", .1f } }, "Everyday" },
+        { "Clean Sub", { { "sound", sub }, { "roots", .95f }, { "busy", .25f }, { "length", .9f }, { "bite", .15f }, { "loose", .05f } }, "Everyday" },
+        { "Round And Warm", { { "sound", mellow }, { "roots", .8f }, { "busy", .35f }, { "length", .8f }, { "bite", .35f } }, "Everyday" },
+        { "Radio Pop", { { "style", s (pop) }, { "sound", analog }, { "roots", .8f }, { "busy", .5f }, { "bite", .35f }, { "length", .5f }, { "loose", .05f } }, "Styles" },
+        { "Eighths All Night", { { "style", s (rock) }, { "sound", pick }, { "roots", .85f }, { "busy", .6f }, { "length", .55f }, { "bite", .65f }, { "loose", .3f } }, "Styles" },
+        { "Wall Of Fuzz", { { "style", s (rock) }, { "sound", fuzz }, { "roots", .85f }, { "busy", .5f }, { "length", .8f }, { "bite", .5f }, { "loose", .25f } }, "Styles" },
+        { "Pocket", { { "style", s (rnb) }, { "sound", mellow }, { "roots", .5f }, { "busy", .45f }, { "glide", .3f }, { "loose", .5f }, { "bite", .5f } }, "Styles" },
+        { "Dusty Loop", { { "style", s (boomBap) }, { "sound", upright }, { "roots", .65f }, { "busy", .4f }, { "bite", .35f }, { "loose", .45f }, { "length", .7f } }, "Styles" },
+        { "Sliding Boom", { { "style", s (trap) }, { "sound", boom }, { "roots", .7f }, { "busy", .4f }, { "glide", .65f }, { "length", 1 }, { "bite", .4f }, { "loose", .03f } }, "Styles" },
+        { "Off The Beat", { { "style", s (house) }, { "sound", analog }, { "roots", .75f }, { "busy", .5f }, { "length", .35f }, { "bite", .5f }, { "loose", .03f } }, "Styles" },
+        { "Rolling Reese", { { "style", s (breaks) }, { "sound", reese }, { "roots", .7f }, { "busy", .5f }, { "glide", .3f }, { "length", .95f }, { "bite", .5f } }, "Styles" },
+        { "Sixteenth Funk", { { "style", s (funk) }, { "roots", .45f }, { "busy", .75f }, { "length", .25f }, { "bite", .75f }, { "loose", .3f } }, "Styles" },
+        { "Post-Rock Floor", { { "style", s (postRock) }, { "sound", pick }, { "roots", .9f }, { "busy", .5f }, { "length", .9f }, { "bite", .55f }, { "loose", .3f } }, "Styles" },
+        { "Smoky Upright", { { "style", s (slowBurn) }, { "sound", upright }, { "roots", .4f }, { "busy", .4f }, { "length", .75f }, { "loose", .55f }, { "bite", .5f } }, "Styles" },
+        { "One Long Drone", { { "style", s (postRock) }, { "sound", reese }, { "roots", 1 }, { "busy", 0 }, { "length", 1 }, { "bite", .3f }, { "glide", .5f } }, "Styles" },
+        { "Behind The Beat", { { "style", s (neoSoul) }, { "sound", mellow }, { "roots", .5f }, { "busy", .45f }, { "glide", .35f }, { "loose", .7f }, { "length", .7f } }, "Styles" },
+        { "Sliding 808s", { { "style", s (drill) }, { "sound", boom }, { "roots", .6f }, { "busy", .45f }, { "glide", .85f }, { "length", 1 }, { "bite", .5f }, { "loose", 0 } }, "Styles" },
+        { "Club Bounce", { { "style", s (jersey) }, { "sound", boom }, { "roots", .85f }, { "busy", .5f }, { "length", .6f }, { "bite", .5f }, { "loose", 0 } }, "Styles" },
+        { "Skips", { { "style", s (garage) }, { "sound", sub }, { "roots", .65f }, { "busy", .5f }, { "length", .45f }, { "bite", .6f }, { "loose", .08f } }, "Styles" },
+        { "Rollers", { { "style", s (drumAndBass) }, { "sound", reese }, { "roots", .6f }, { "busy", .5f }, { "glide", .35f }, { "length", .95f }, { "bite", .6f }, { "loose", .05f } }, "Styles" },
+        { "Rumble", { { "style", s (techno) }, { "sound", sub }, { "roots", 1 }, { "busy", .5f }, { "length", .4f }, { "bite", .5f }, { "loose", 0 }, { "glide", 0 } }, "Styles" },
+        { "Octave Disco", { { "style", s (disco) }, { "roots", .8f }, { "busy", .6f }, { "length", .35f }, { "bite", .6f }, { "loose", .15f }, { "glide", 0 } }, "Styles" },
+        { "Neon Eighths", { { "style", s (synthwave) }, { "sound", analog }, { "roots", .95f }, { "busy", .55f }, { "length", .45f }, { "bite", .45f }, { "loose", 0 }, { "glide", 0 } }, "Styles" },
+        { "Low Dembow", { { "style", s (reggaeton) }, { "sound", sub }, { "roots", .75f }, { "busy", .45f }, { "length", .6f }, { "bite", .5f }, { "loose", .05f } }, "Styles" },
+        { "Sunset Groove", { { "style", s (afrobeats) }, { "sound", mellow }, { "roots", .5f }, { "busy", .5f }, { "length", .5f }, { "bite", .5f }, { "loose", .25f } }, "Styles" },
+        { "Heavy Dub", { { "style", s (reggae) }, { "sound", mellow }, { "roots", .6f }, { "busy", .4f }, { "length", .7f }, { "bite", .15f }, { "loose", .4f } }, "Styles" },
+        { "Downstrokes", { { "style", s (punk) }, { "sound", pick }, { "roots", .85f }, { "busy", .65f }, { "length", .5f }, { "bite", .8f }, { "loose", .35f }, { "glide", .05f } }, "Styles" },
+        { "Under The Riff", { { "style", s (metal) }, { "sound", fuzz }, { "roots", .85f }, { "busy", .6f }, { "length", .45f }, { "bite", .6f }, { "loose", .08f }, { "lockin", .9f }, { "scale", 4 } }, "Styles" },
+        { "Circles", { { "style", s (psychedelic) }, { "sound", mellow }, { "roots", .4f }, { "busy", .55f }, { "length", .75f }, { "bite", .6f }, { "loose", .4f }, { "scale", 6 } }, "Styles" },
+        { "Beach Chair", { { "style", s (bossa) }, { "sound", upright }, { "roots", .75f }, { "busy", .5f }, { "length", .7f }, { "loose", .3f }, { "glide", .05f } }, "Styles" },
+        { "Walking", { { "style", s (swingTime) }, { "sound", upright }, { "line", walking }, { "roots", .6f }, { "busy", .5f }, { "length", .85f }, { "loose", .35f }, { "glide", .05f } }, "Styles" },
+        { "Walks Off", { { "sound", upright }, { "roots", .15f }, { "busy", .65f }, { "lockin", .3f }, { "loose", .4f } }, "Strange" },
+        { "Mind Of Its Own", { { "sound", analog }, { "roots", 0 }, { "busy", .8f }, { "glide", .5f }, { "bite", .7f }, { "length", .5f } }, "Strange" },
+        { "Something Under The Floor", { { "sound", fuzz }, { "roots", .6f }, { "busy", .2f }, { "glide", .9f }, { "length", 1 }, { "bite", .8f } }, "Strange" },
     };
     return i;
 }
 
-// R: hold to the next note. r: short. o: octave. 5: fifth. a: step towards what comes next.
-struct Line { const char* bar[3][2]; float swing, late; };
+// R: hold to the next note. r: short. o: octave. 3: third. 5: fifth. a: step towards what comes next.
+struct Line
+{
+    const char* bar[3][2];
+    float swing, late;
+    bool own = false;      // the rhythm is the style, so the song doesn't get to change it
+    bool floats = false;   // may leave the first beat to the kick
+    float shuffle = 0;
+};
 const Line lines[kStyles] {
     /* pop */      { { { "R-------R-------", "R---------------" }, { "R-----r-R-----r-", "R--r--r-R--r--r-" }, { "r-r-r-r-r-r-r-r-", "R--r--r-R-r-o-r-" } }, 0, 0 },
     /* rock */     { { { "R-------R-------", "R-----------r-r-" }, { "r-r-r-r-r-r-r-r-", "R---r-r-R---r-r-" }, { "r-r-r-r-r-r-r-r-", "r-r-r-r-r-r-5-a-" } }, 0, 0 },
@@ -72,10 +102,26 @@ const Line lines[kStyles] {
     /* rnb */      { { { "R---------r-----", "R---------------" }, { "R--r------5r--a-", "R------rR-----5-" }, { "R--r--o---r5--a-", "R--5--r-R--o--a-" } }, 0.38f, 0.08f },
     /* boomBap */  { { { "R---------r-----", "R---------------" }, { "R------r--R-----", "R--r----5-R---a-" }, { "R--r-o--R-r---5-", "R------r-rR---a-" } }, 0.5f, 0.06f },
     /* trap */     { { { "R---------------", "R---------------" }, { "R-----r---------", "R---------R-----" }, { "R--r--r---R---o-", "R-----R---r-R---" } }, 0, 0 },
-    /* house */    { { { "R-------R-------", "--R---R---R---R-" }, { "--r---r---r---r-", "r--r--r-r--r--r-" }, { "--r-r-o---r-r-o-", "r-ro--r-r-ro--r-" } }, 0.1f, 0 },
+    /* house */    { { { "R-------R-------", "--R---R---R---R-" }, { "--r---r---r---r-", "r--r--r-r--r--r-" }, { "--r-r-o---r-r-o-", "r-ro--r-r-ro--r-" } }, 0.1f, 0, false, true },
     /* breaks */   { { { "R---------------", "R---------R-----" }, { "R-------r--R----", "R---------R---5-" }, { "R--r--R---r--R--", "R-----r---R--r5-" } }, 0.06f, 0 },
     /* funk */     { { { "R-------r-----a-", "R---------r-----" }, { "r--r--o-r---5-a-", "r-----rr--r-o---" }, { "r-rro-r-r-5ro-a-", "r--ro--rr-r-5-oa" } }, 0.15f, 0 },
     /* slowBurn */ { { { "R---------------", "R---------------" }, { "R---------5-----", "R-------R-----a-" }, { "R---5---o---5-a-", "R-----r-R---5-a-" } }, 0.15f, 0.05f },
+    /* neoSoul */  { { { "R---------r-----", "R------r--------" }, { "R--r---o--R--5a-", "R------r--5-o-a-" }, { "R--r-o-r--R-5-a-", "R--3-5-o--R--ra-" } }, 0.3f, 0.12f },
+    /* drill */    { { { "R---------------", "R---------R-----" }, { "R------R--R-----", "R-----R-------o-" }, { "R--R---o--R---a-", "R-----R--R----o-" } }, 0, 0 },
+    /* jersey */   { { { "R-------R-------", "R---------------" }, { "R-------R--r--r-", "R---r---R--r--r-" }, { "R---r---R--r--o-", "r---r---r--r--r-" } }, 0, 0, true },
+    /* garage */   { { { "R---------r-----", "R---------------" }, { "R--r--r----r--5-", "r-----r--or---r-" }, { "R--r--o---r--r5-", "r--r-or---r-o-r-" } }, 0.5f, 0 },
+    /* dnb */      { { { "R---------------", "R---------R-----" }, { "R---------R---5-", "R-----R---------" }, { "R-----R---o---a-", "R--r--R---R--r5-" } }, 0.04f, 0 },
+    /* techno */   { { { "--r---r---r---r-", "--r---r---r---r-" }, { "--rr--rr--rr--rr", "--r---r---r---r-" }, { "-rrr-rrr-rrr-rrr", "--rr-rrr--rr-rrr" } }, 0, 0, true, true },
+    /* disco */    { { { "R-------R-------", "R---r---R---r---" }, { "r-o-r-o-r-o-r-o-", "R---r-o-r-o-r-o-" }, { "r-o-r-o-r-o-r-oa", "r-oor-o-r-oor-o-" } }, 0, 0, true },
+    /* synthwave */{ { { "R---------------", "R-------R-------" }, { "r-r-r-r-r-r-r-r-", "r-r-r-r-r-r-r-r-" }, { "rrrrrrrrrrrrrrrr", "r-rrr-rrr-rrr-oo" } }, 0, 0, true },
+    /* reggaeton */{ { { "R-------R-------", "R---------------" }, { "R-----r-R-----r-", "R--r--r-R--r--5-" }, { "R--r--o-R--r--5-", "r---r-r-r---r-o-" } }, 0, 0, true },
+    /* afrobeats */{ { { "R---------r-----", "R-----R---------" }, { "R--r--R----r5---", "r--r--5---r-o---" }, { "r--r-o5---r-o-a-", "R--r--5-r--r5-o-" } }, 0.2f, 0 },
+    /* reggae */   { { { "R---------------", "----R-------R---" }, { "----R-r-R---5---", "R--r--5-----r-r-" }, { "R-r-5---R-r-3---", "----r-r-R-5-3-a-" } }, 0.1f, 0.06f, true, true, 0.45f },
+    /* punk */     { { { "R-------R-------", "r-r-r-r-r-r-r-r-" }, { "r-r-r-r-r-r-r-r-", "r-r-r-r-r-r-5-a-" }, { "r-r-r-r-r-r-r-r-", "r-r-r-r-o-o-5-a-" } }, 0, 0 },
+    /* metal */    { { { "R-------R-------", "R---------------" }, { "r--rr--rr--r--r-", "r-r-r-r-r-r-r-a-" }, { "rrrrrrrrrrrrrrrr", "rr-rrr-rrr-rrr-r" } }, 0, 0 },
+    /* psych */    { { { "R---------5-----", "R-------o-------" }, { "R---r-5-o---5---", "R-5-o-5-R-5-o-a-" }, { "r-5-o-5-r-5-o-5-", "R--ro-5-R--r3-a-" } }, 0.12f, 0.03f, true },
+    /* bossa */    { { { "R-------5-------", "R------5R-------" }, { "R--55--rR--55--r", "R------5R------5" }, { "R--55--oR--55--a", "R--r5--5R--r5--a" } }, 0, 0, true },
+    /* swing */    { { { "R-------5-------", "R-------R-------" }, { "R---3---5---a---", "R---5---3---a---" }, { "R---3---5-r-a---", "R-r-3---5---a---" } }, 0, 0, true, false, 1 },
 };
 
 //==============================================================================
@@ -277,21 +323,34 @@ public:
 
     static Chord chordAt (const Moment& m, float at) { return m.chords[at < (float) m.slots * 0.5f - 0.5f ? 0 : 1]; }
 
-    static int stepsUp (int steps, Chord c, Key key)
+    bool fits (int note, Key key) const
+    {
+        const auto& s = scales[(int) val (scaleChoice)];
+        return s.empty() ? inKey (note, key) : std::find (s.begin(), s.end(), ((note - key.root) % 12 + 12) % 12) != s.end();
+    }
+    int rootRole() const { return (int) val (lineChoice) == pedalNote ? (int) home : (int) degree; }
+
+    int stepsUp (int steps, Chord c, Key key) const
     {
         // Scale steps above a root, using the chord's own notes where it has them.
         const auto& notes = chordNotes (c.quality);
         const int octaves = (int) std::floor ((float) steps / 7.0f), within = steps - 7 * octaves;
         int semis = 0;
         if (within % 2 == 0 && within / 2 < (int) notes.size()) semis = notes[(size_t) (within / 2)];
+        else if (const auto& s = scales[(int) val (scaleChoice)]; s.size() == 7 && fits (c.root, key))
+        {
+            // Climb the scale that was picked, starting where the chord does.
+            const auto from = (size_t) (std::find (s.begin(), s.end(), ((c.root - key.root) % 12 + 12) % 12) - s.begin()), to = from + (size_t) within;
+            semis = s[to % 7] + 12 * (int) (to / 7) - s[from];
+        }
         else
         {
             static constexpr int major[7] { 0, 2, 4, 5, 7, 9, 11 }, minorish[7] { 0, 2, 3, 5, 7, 8, 10 };
             const bool dark = c.quality == Quality::minor || c.quality == minor7 || c.quality == diminished;
             semis = (dark ? minorish : major)[within];
             // Bend it to the key if the neighbour fits better.
-            if (key.sure > 0.1f && ! inKey (c.root + semis, key))
-                for (int d : { -1, 1 }) if (inKey (c.root + semis + d, key)) { semis += d; break; }
+            if ((key.sure > 0.1f || ! s.empty()) && ! fits (c.root + semis, key))
+                for (int d : { -1, 1, -2, 2 }) if (fits (c.root + semis + d, key)) { semis += d; break; }
         }
         return semis + 12 * octaves;
     }
@@ -299,17 +358,23 @@ public:
     int noteFor (const Hit& h, Chord now, Chord next, Key key) const
     {
         const int low = 28 + 12 * (int) val (octave);
-        if (now.root < 0) now = { key.root, key.minor ? Quality::minor : Quality::major };
+        if (now.root < 0)
+        {
+            // No chords to go by: the one that belongs on the key's own root.
+            const bool dark = scaleChoiceIs (0) ? key.minor : fits (key.root + 3, key) && ! fits (key.root + 4, key);
+            now = { key.root, dark ? (fits (key.root + 7, key) ? Quality::minor : Quality::diminished) : Quality::major };
+        }
         if (next.root < 0) next = now;
         auto place = [&] (int root) { return low + ((root - low) % 12 + 12) % 12; };
         int n;
-        if (h.what >= 20) n = place (now.root) + stepsUp (h.what - degree, now, key);
+        if (h.what == home) n = place (key.root);
+        else if (h.what >= 20) n = place (now.root) + stepsUp (h.what - degree, now, key);
         else
         {
             n = place (next.root);
             if (h.what == fromBelow) n -= 1;
             else if (h.what == fromAbove) n += 1;
-            else for (int d = 1; d <= 2; ++d) if (inKey (n - d, key)) { n -= d; break; }
+            else for (int d = 1; d <= 3; ++d) if (fits (n - d, key)) { n -= d; break; }
         }
         n += 12 * h.octave;
         while (n < low - 4) n += 12;
@@ -327,7 +392,7 @@ public:
     void plan (const Moment& m, std::vector<Hit>& out) const override
     {
         const auto& line = lines[m.style];
-        const float roam = val (wander), dense = val (busy), follow = m.alone ? 0.0f : val (lockIn), human = val (loose), hold = val (length);
+        const float roam = 1 - val (roots), dense = val (busy), follow = m.alone ? 0.0f : val (lockIn), human = val (loose), hold = val (length);
         const float e = m.energy;
         const int tier = e < 0.34f ? 0 : e < 0.72f ? 1 : 2, slots = m.slots;
         const uint32_t part = seed (m.letter * 41 + m.style * 997 + 23), here = seed (m.bar * 617 + 9);
@@ -343,10 +408,13 @@ public:
         }
         const bool moves = ! (m.chords[0] == m.chords[1]);
         if (moves) role[slots / 2] = 'R';
-        if (role[0] == '-' && m.style != house) role[0] = 'R';
+        if (role[0] == '-' && ! line.floats) role[0] = 'R';
+        const int choice = (int) val (lineChoice);
+        if (choice == walking && m.beat == 4)
+            for (int s = 0; s < slots; ++s) role[s] = s % 4 == 0 ? 'R' : s % 4 == 2 && line.shuffle > 0 && dense > 0.6f && kept (60 + s + 40 * pair) < dense - 0.5f ? 'r' : '-';
 
         // Play where the kick plays.
-        if (tier > 0 || follow > 0.8f)
+        if ((tier > 0 || follow > 0.8f) && ! line.own && choice != walking)
         {
             float push[kSlots];
             for (int s = 0; s < slots; ++s) push[s] = std::max (m.music.lowHit[s], 0.55f * m.music.hit[s]);
@@ -364,13 +432,14 @@ public:
         }
         for (int s = 1; s < slots; ++s)
         {
+            if (choice == walking) break;
             if (role[s] != '-' && role[s] != 'R' && kept (60 + s) > 0.3f + 2.2f * dense) role[s] = '-';
             if (dense > 0.6f && tier > 0 && role[s] == '-' && kept (60 + s + 40 * pair) < (dense - 0.6f) * (s % 2 == 0 ? 1.7f : 0.7f)) role[s] = 'r';
         }
 
         int count = 0, places[kSlots];
         for (int s = 0; s < slots; ++s) if (role[s] != '-') places[count++] = s;
-        int step = 0;
+        int step = 0, since = 0;
         for (int i = 0; i < count; ++i)
         {
             const int s = places[i], until = i + 1 < count ? places[i + 1] : slots;
@@ -381,8 +450,28 @@ public:
             h.what = degree;
             if (role[s] == 'o') h.what = degree + 7;
             if (role[s] == '5') h.what = degree + 4;
+            if (role[s] == '3') h.what = degree + 2;
             if (role[s] == 'a') h.what = stepBelow;
-            if (roam < 0.02f) h.what = degree;
+            since = lands ? 0 : since + 1;
+            if (choice == pedalNote) h.what = home;
+            else if (roam < 0.02f) h.what = degree;
+            else if (choice != lineStyle)
+            {
+                // A line you asked for. Above its usual place, Roots pulls it back to the root note by note.
+                static constexpr int climb[6] { 0, 2, 4, 7, 4, 2 }, walks[4][4] { { 0, 2, 4, 5 }, { 0, 4, 2, 1 }, { 0, 1, 2, 4 }, { 0, 7, 5, 4 } };
+                h.what = degree;
+                if (! lands && kept (220 + s) >= 1 - 4 * roam)
+                {
+                    if (choice == rootFifth) h.what = degree + (since % 2 == 1 ? 4 : 0);
+                    if (choice == octaves)   h.what = degree + (since % 2 == 1 ? 7 : 0);
+                    if (choice == arpeggio)  h.what = degree + climb[since % 6];
+                    if (choice == walking)
+                    {
+                        const float w = once (190 + s);
+                        h.what = leads ? (w < 0.4f ? fromBelow : w < 0.55f ? fromAbove : stepBelow) : degree + walks[(int) (once (186) * 3.99f)][since % 4];
+                    }
+                }
+            }
             else if (! lands)
             {
                 const float w = kept (100 + s + 40 * pair);
@@ -416,7 +505,8 @@ public:
         {
             auto& h = out[i];
             const uint32_t who = here + (uint32_t) i * 40503u + 91u;
-            if ((int) h.at % 2 == 1) h.at += swung;
+            if (line.shuffle > 0) h.at = shuffled (h.at, std::min (1.0f, line.shuffle + val (swing)), m.beat);
+            else if ((int) h.at % 2 == 1) h.at += swung;
             h.at += line.late * (0.3f + 1.4f * human) + human * human * 0.2f * (hash01 (who) + hash01 (who + 1) - 1);
             // A chord sent as notes arrives on the beat, so don't get there first.
             if (keysRoot.load (std::memory_order_relaxed) >= 0) h.at = std::max (h.at, 0.02f);
@@ -424,6 +514,8 @@ public:
             h.velocity = std::clamp (h.velocity * (1 + human * 0.3f * (hash01 (who + 2) - 0.5f)), 0.1f, 1.0f);
         }
     }
+
+    bool scaleChoiceIs (int k) const { return (int) val (scaleChoice) == k; }
 
     std::atomic<int> sounding { -1 };
     std::atomic<int> keysRoot { -1 }, keysQuality { 0 };   // the chord last sent to it
@@ -514,7 +606,7 @@ private:
             if (current >= 0 && left > 0)   // move the note that is already ringing
             {
                 Hit h;
-                h.what = degree;
+                h.what = rootRole();
                 begin (noteFor (h, corrected, corrected, key), 0.75f, 0, left, true);
             }
         }
@@ -538,7 +630,7 @@ private:
         {
             // No new note came with the new chord, and the one still ringing belongs to the old one.
             Hit h;
-            h.what = degree;
+            h.what = rootRole();
             begin (noteFor (h, c, c, keyFor (moment)), 0.8f, 0, left, true);
         }
     }
@@ -556,7 +648,7 @@ private:
             if (where.load() >= 0 && ! moment.rest && val (lockIn) > 0.05f && sinceNote > (int64_t) (0.05 * sr))
             {
                 Hit h;
-                h.what = degree;
+                h.what = rootRole();
                 const double half = where.load() * 2;
                 const auto c = settle (moment.chords[(int) std::floor (half) & 1], moment);
                 begin (noteFor (h, c, c, keyFor (moment)), 0.6f + 0.35f * kickVelocity, pendingKick, (int64_t) ((0.1 + 0.4 * val (length)) * sr), false);
@@ -650,7 +742,7 @@ private:
 //==============================================================================
 struct ProwlCanvas : PlayerCanvas
 {
-    explicit ProwlCanvas (Prowl& p) : PlayerCanvas (p, "sound", { "octave", "key", "notes" }), prowl (p) {}
+    explicit ProwlCanvas (Prowl& p) : PlayerCanvas (p, "sound", { "key", "scale", "line", "octave", "notes" }, { 102, 108, 108, 76, 92 }), prowl (p) {}
 
     void paintPart (juce::Graphics& g, juce::Rectangle<float> area, const std::vector<Hit>& hits, const Moment& m, double playhead) override
     {
@@ -665,7 +757,7 @@ struct ProwlCanvas : PlayerCanvas
         {
             const float y = area.getBottom() - high * (float) (k + 1);
             const bool root = (low + k - key.root) % 12 == 0;
-            g.setColour (t.ink.withAlpha (root ? 0.20f : inKey (low + k, key) ? 0.09f : 0.03f));
+            g.setColour (t.ink.withAlpha (root ? 0.20f : prowl.fits (low + k, key) ? 0.09f : 0.03f));
             g.fillRect (left, y, area.getRight() - left, high - 0.6f);
             if (root && ! m.rest)
             {

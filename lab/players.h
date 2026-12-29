@@ -259,7 +259,7 @@ void testVoices()
     {
         auto p = makeOne ("Swoon");
         Head head;
-        set (*p, { { "strum", 0 }, { "colour", 0.3f }, { "strange", 0 } });
+        set (*p, { { "strum", 0 }, { "colour", 0.3f }, { "strange", 0 }, { "keys", 0 } });
         start (*p, head, 48000, 256);
         // Chords all over C major: only its notes may come out, and the hands should hardly move.
         static constexpr int walk[14] { 60, 65, 67, 57, 62, 67, 60, 64, 69, 65, 62, 71, 64, 60 };
@@ -290,6 +290,203 @@ void testVoices()
         }
         say (wrong == 0 && balanced (sent), "Swoon: fourteen chords in C major without a wrong note");
         say (moved < 4, "Swoon: the top note moves " + juce::String (moved, 1) + " semitones between chords on average");
+    }
+}
+
+// Swoon's held keys and inversions, Racket's note map, and what the styles, scales and lines promise.
+void testHands()
+{
+    std::cout << "Hands" << std::endl;
+    constexpr int barLength = 96000;
+    auto on = [] (int at, int note, float v = 0.8f) { return Note { at, juce::MidiMessage::noteOn (1, note, v) }; };
+    auto off = [] (int at, int note) { return Note { at, juce::MidiMessage::noteOff (1, note) }; };
+    auto play = [] (Plugin& p, Head& head, int length, const std::vector<Note>& keys) { std::vector<Note> sent; auto a = silence (length); run (p, head, a, 256, nullptr, nullptr, &keys, &sent); return sent; };
+    // Plays, then stops the project, so notes still sounding get their ending.
+    auto finish = [&] (Plugin& p, Head& head, int length) { auto sent = play (p, head, length, {}); head.playing = false; for (auto n : play (p, head, 9600, {})) { n.at += length; sent.push_back (n); } return sent; };
+    auto numbers = [] (const std::vector<Note>& notes) { std::vector<int> v; for (auto& n : starts (notes)) v.push_back (n.message.getNoteNumber()); std::sort (v.begin(), v.end()); return v; };
+    const std::vector<Setting> bare { { "strum", 0 }, { "strange", 0 }, { "bass", 0 }, { "open", 0 }, { "smooth", 0 } };
+    {
+        enum { maj = 36, min, sus, dim, aug, six, seven, maj7, nine, eleven };
+        struct Case { std::vector<int> held; int key; std::vector<int> want; };
+        const Case cases[] { { {}, 60, { 60, 64, 67 } }, { {}, 62, { 62, 65, 69 } }, { {}, 71, { 71, 74, 77 } }, { { min }, 60, { 60, 63, 67 } }, { { maj }, 62, { 62, 66, 69 } }, { { sus }, 60, { 60, 65, 67 } },
+                             { { dim, seven }, 60, { 60, 63, 66, 69 } }, { { aug }, 60, { 60, 64, 68 } }, { { seven }, 60, { 60, 64, 67, 70 } }, { { maj7 }, 60, { 60, 64, 67, 71 } }, { { min, maj7 }, 60, { 60, 63, 67, 71 } },
+                             { { nine }, 60, { 60, 64, 67, 71, 74 } }, { { nine }, 67, { 67, 71, 74, 77, 81 } }, { { nine }, 64, { 64, 67, 71, 74, 78 } }, { { min, nine }, 60, { 60, 63, 67, 70, 74 } }, { { six, nine }, 60, { 60, 64, 67, 69, 74 } },
+                             { { sus, seven }, 67, { 67, 72, 74, 77 } }, { { eleven }, 67, { 67, 74, 77, 81, 84 } }, { { eleven }, 62, { 62, 65, 72, 76, 79 } }, { { min, eleven }, 60, { 60, 63, 70, 74, 77 } }, { { six, seven }, 60, { 60, 64, 67, 70, 81 } } };
+        int right = 0, all = 0;
+        for (auto& c : cases)
+        {
+            auto p = makeOne ("Swoon");
+            Head head;
+            set (*p, bare);
+            p->setParam ("colour", 1);   // must make no difference to held keys
+            start (*p, head, 48000, 256);
+            std::vector<Note> keys;
+            for (int k : c.held) keys.push_back (on (100, k));
+            keys.push_back (on (3000, c.key));
+            const auto got = numbers (play (*p, head, 12000, keys));
+            ++all;
+            right += got == c.want ? 1 : 0;
+            if (got != c.want) { std::cout << "    key " << c.key << " with"; for (int k : c.held) std::cout << " " << k; std::cout << " gave"; for (int k : got) std::cout << " " << k; std::cout << std::endl; }
+        }
+        say (right == all, "Swoon: " + juce::String (right) + " of " + juce::String (all) + " chords built by holding keys are exactly right");
+    }
+    {
+        auto p = makeOne ("Swoon");
+        Head head;
+        set (*p, bare);
+        start (*p, head, 48000, 256);
+        const auto sent = play (*p, head, 96000, { on (1000, 60), on (20000, 37), on (30000, 42), off (40000, 37), off (41000, 42), off (60000, 60), on (70000, 60), off (80000, 60) });
+        std::vector<int> order;
+        for (auto& n : starts (sent)) order.push_back (n.message.getNoteNumber());
+        const std::vector<int> want { 60, 64, 67, 63, 70, 60, 64, 67 };
+        say (order == want && balanced (sent), "Swoon: a key held late changes only the notes that differ, and letting go of it leaves the chord alone");
+        auto q = makeOne ("Swoon");
+        set (*q, bare);
+        q->setParam ("keys", 0);
+        q->setParam ("colour", 0);
+        Head other;
+        start (*q, other, 48000, 256);
+        say (numbers (play (*q, other, 12000, { on (1000, 38) })) == std::vector<int> { 38, 41, 45 }, "Swoon: with Auto Chords the lowest keys are ordinary keys");
+    }
+    for (float turning : { 0.0f, 0.5f, 1.0f })
+        for (float open : { 0.0f, 0.3f, 0.7f })
+        {
+            auto p = makeOne ("Swoon");
+            Head head;
+            set (*p, bare);
+            set (*p, { { "smooth", turning }, { "open", open } });
+            start (*p, head, 48000, 256);
+            static constexpr int walk[10] { 60, 65, 67, 72, 84, 60, 62, 86, 59, 60 };
+            float most = 0, leap = 0;
+            int stands = 0;
+            std::vector<Note> keys;
+            for (int i = 0; i < 10; ++i) { keys.push_back (on (i * 12000, walk[i])); keys.push_back (off (i * 12000 + 9000, walk[i])); }
+            const auto sent = play (*p, head, 125000, keys);
+            for (int i = 0; i < 10; ++i)
+            {
+                float mean = 0;
+                int count = 0, lowest = 127;
+                for (auto& n : starts (sent)) if (std::abs (n.at - i * 12000) < 400) { mean += (float) n.message.getNoteNumber(); lowest = std::min (lowest, n.message.getNoteNumber()); ++count; }
+                const float off2 = std::fabs (mean / (float) std::max (1, count) - (float) walk[i] - 3.5f - (open > 0.2f ? 4.0f : 0.0f));
+                most = std::max (most, off2);
+                if (i > 0 && std::abs (walk[i] - walk[i - 1]) > 7) leap = std::max (leap, off2);
+                stands += lowest == walk[i] ? 1 : 0;
+            }
+            say (balanced (sent) && leap < 4.6f && most < 7.5f && (turning > 0 || stands == 10), "Swoon: Inversions at " + juce::String ((int) (100 * turning)) + "%, Open at " + juce::String ((int) (100 * open)) + "%: " + juce::String (stands) + " of 10 chords stand on their root, big jumps land within " + juce::String (leap, 1) + " semitones");
+        }
+    {
+        // C F G Am C, close together: the more inversions, the less the hands travel.
+        static constexpr int walk[5] { 60, 65, 67, 69, 60 };
+        float travel[3] {};
+        for (int t = 0; t < 3; ++t)
+        {
+            auto p = makeOne ("Swoon");
+            Head head;
+            set (*p, bare);
+            p->setParam ("smooth", 0.5f * (float) t);
+            start (*p, head, 48000, 256);
+            std::vector<Note> keys;
+            for (int i = 0; i < 5; ++i) { keys.push_back (on (i * 12000, walk[i])); keys.push_back (off (i * 12000 + 9000, walk[i])); }
+            const auto got = starts (play (*p, head, 60000, keys));
+            float before = 0;
+            for (int i = 0; i < 5; ++i)
+            {
+                float mean = 0;
+                for (auto& n : got) if (std::abs (n.at - i * 12000) < 400) mean += (float) n.message.getNoteNumber() / 3;
+                if (i > 0) travel[t] += std::fabs (mean - before) / 4;
+                before = mean;
+            }
+        }
+        say (travel[0] > travel[1] + 1 && travel[1] >= travel[2] - 0.01f && travel[2] < 2.5f, "Swoon: C F G Am C moves " + juce::String (travel[0], 1) + ", " + juce::String (travel[1], 1) + " and " + juce::String (travel[2], 1) + " semitones a chord with Inversions at 0, 50 and 100%");
+    }
+    {
+        auto p = makeOne ("Racket");
+        Head head;
+        p->setParam ("note36", 60);
+        p->setParam ("note42", 61);
+        start (*p, head, 48000, 256);
+        const auto sent = finish (*p, head, barLength * 8);
+        const auto notes = numbers (sent);
+        auto has = [&] (int n) { return std::find (notes.begin(), notes.end(), n) != notes.end(); };
+        const auto file = dynamic_cast<Player*> (p.get())->writeMidi (0, 4);
+        juce::MidiFile midi;
+        if (auto in = file.createInputStream()) midi.readFrom (*in);
+        bool inFile = false, oldInFile = false;
+        if (midi.getNumTracks() > 0) for (auto* e : *midi.getTrack (0)) if (e->message.isNoteOn()) { inFile |= e->message.getNoteNumber() == 60; oldInFile |= e->message.getNoteNumber() == 36; }
+        say (has (60) && has (61) && ! has (36) && ! has (42) && balanced (sent) && inFile && ! oldInFile, "Racket: drums send the notes you gave them, live and dragged");
+        auto q = makeOne ("Racket");
+        Head other;
+        set (*q, { { "auto", 0 }, { "note36", 60 } });
+        start (*q, other, 48000, 256);
+        std::vector<Note> back;
+        auto a = silence (24000);
+        const std::vector<Note> keys { on (1000, 60) };
+        run (*q, other, a, 256, nullptr, nullptr, &keys, &back);
+        say (numbers (back) == std::vector<int> { 60 } && rmsOf (a, 1000, 6000) > 0.02f, "Racket: and plays the same drum when that note comes back in");
+    }
+    for (juce::String name : { "Racket", "Prowl" })
+    {
+        std::vector<std::vector<int>> seen;
+        int same = 0, empty = 0, broken = 0;
+        for (int s = 0; s < kStyles; ++s)
+        {
+            auto p = makeOne (name);
+            Head head;
+            set (*p, { { "style", (float) (s + 1) }, { "loose", 0 }, { "key", 1 } });
+            start (*p, head, 48000, 256);
+            const auto sent = finish (*p, head, barLength * 12);
+            std::vector<int> part;
+            for (auto& n : starts (sent)) part.push_back (n.at / 3000 * 128 + n.message.getNoteNumber());
+            empty += part.size() < 12 ? 1 : 0;
+            broken += balanced (sent) ? 0 : 1;
+            same += std::find (seen.begin(), seen.end(), part) != seen.end() ? 1 : 0;
+            seen.push_back (part);
+        }
+        say (same == 0 && empty == 0 && broken == 0, name + ": all " + juce::String (kStyles) + " styles play, and no two play the same thing" + (same + empty + broken > 0 ? " (" + juce::String (same) + " same, " + juce::String (empty) + " empty, " + juce::String (broken) + " stuck)" : juce::String()));
+    }
+    {
+        // Am F C G as notes. With Roots all the way up, nothing but roots, whatever the style or line.
+        static constexpr int roots[4] { 9, 5, 0, 7 }, third[4] { 3, 4, 4, 4 };
+        std::vector<Note> keys;
+        for (int b = 0; b < 8; ++b) for (int k : { 0, third[b % 4], 7 }) { keys.push_back (on (b * barLength, 48 + roots[b % 4] + k)); keys.push_back (off (b * barLength + 90000, 48 + roots[b % 4] + k)); }
+        std::stable_sort (keys.begin(), keys.end(), [] (auto& x, auto& y) { return x.at < y.at; });
+        int stray = 0, total = 0;
+        std::vector<int> others;
+        for (int s = 0; s < kStyles + 4; ++s)
+        {
+            auto p = makeOne ("Prowl");
+            Head head;
+            set (*p, { { "style", (float) (s % kStyles + 1) }, { "loose", 0 }, { "glide", 0 }, { "roots", 1 }, { "line", s < kStyles ? 0.0f : (float) (s - kStyles + 1) } });
+            start (*p, head, 48000, 256);
+            for (auto& n : starts (play (*p, head, barLength * 8, keys))) { ++total; stray += n.message.getNoteNumber() % 12 != roots[n.at / barLength % 4] ? 1 : 0; }
+        }
+        say (stray == 0 && total > 500, "Prowl: Roots at 100% plays nothing but roots in every style and line, " + juce::String (total) + " notes");
+        // Every scale, on a key of its own with no chords: nothing outside it.
+        static const std::vector<int> scales[11] { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 10 },
+                                                   { 0, 1, 3, 5, 6, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 2, 4, 7, 9 }, { 0, 3, 5, 7, 10 }, { 0, 3, 5, 6, 7, 10 } };
+        int outside = 0, heard = 0;
+        for (int s = 0; s < 11; ++s)
+            for (int line : { 0, 1, 2, 3, 5 })
+            {
+                auto p = makeOne ("Prowl");
+                Head head;
+                set (*p, { { "style", 1 }, { "key", 3 }, { "scale", (float) (s + 1) }, { "line", (float) line }, { "roots", line == 0 ? 0.62f : 0.3f }, { "busy", 0.8f } });
+                start (*p, head, 48000, 256);
+                for (auto& n : starts (play (*p, head, barLength * 8, {}))) { ++heard; if (std::find (scales[s].begin(), scales[s].end(), (n.message.getNoteNumber() - 2 + 120) % 12) == scales[s].end()) { ++outside; if (outside < 6) std::cout << "    scale " << s + 1 << " line " << line << " played " << (n.message.getNoteNumber() - 2) % 12 << std::endl; } }
+            }
+        say (outside == 0 && heard > 500, "Prowl: stays inside every scale you pick, " + juce::String (heard) + " notes");
+        // Pedal holds one note under moving chords, walking puts one on every beat.
+        for (int line : { 4, 5 })
+        {
+            auto p = makeOne ("Prowl");
+            Head head;
+            set (*p, { { "style", (float) (swingTime + 1) }, { "loose", 0 }, { "glide", 0 }, { "roots", 0.6f }, { "busy", 0.5f }, { "key", 1 }, { "line", (float) line } });
+            start (*p, head, 48000, 256);
+            const auto got = starts (play (*p, head, barLength * 8, keys));
+            int fine = 0;
+            for (auto& n : got) fine += line == 5 ? n.message.getNoteNumber() % 12 == 0 : n.at % 24000 < 700 || n.at % 24000 > 23300;
+            say (fine == (int) got.size() && got.size() > 10 && (line == 5 || got.size() == 32), juce::String ("Prowl: ") + (line == 4 ? "Walking puts a note on every beat, " : "Pedal stays put while the chords move, ") + juce::String (fine) + " of " + juce::String ((int) got.size()));
+        }
     }
 }
 
@@ -446,6 +643,8 @@ void testInstruments()
                             // Where the energy near each note of the chord really is.
                             const double hz = 440.0 * std::exp2 ((n.message.getNoteNumber() - 69) / 12.0);
                             float best = -200, bestAt = 0;
+                            // High notes need a shorter look, or their peak is so narrow it slips between the steps below.
+                            const juce::AudioBuffer<float> look (settled.getArrayOfWritePointers(), 2, n.message.getNoteNumber() > 72 ? 15360 : settled.getNumSamples());
                             for (int h = 1; h <= 3; ++h)
                             {
                                 bool alone = true;
@@ -455,7 +654,7 @@ void testInstruments()
                                 if (! alone) continue;
                                 float most = -200, mostAt = 0;
                                 for (int c = -45; c <= 45; c += 3)
-                                    if (const float v = levelAt (settled, h * hz * std::exp2 (c / 1200.0)); v > most) { most = v; mostAt = (float) c; }
+                                    if (const float v = levelAt (look, h * hz * std::exp2 (c / 1200.0)); v > most) { most = v; mostAt = (float) c; }
                                 if (most > best + 3) { best = most; bestAt = mostAt; }
                             }
                             if (std::fabs (bestAt) > worst) { worst = std::fabs (bestAt); worstNote = n.message.getNoteNumber(); }

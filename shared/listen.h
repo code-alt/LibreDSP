@@ -10,8 +10,8 @@
 namespace ldsp
 {
 constexpr int kBars = 512, kSlots = 32;   // bars remembered; sixteenths in the longest bar
-constexpr int kStyles = 10;
-enum Style { pop, rock, postRock, rnb, boomBap, trap, house, breaks, funk, slowBurn };
+constexpr int kStyles = 26, kGuessed = 10;   // it guesses among the first ten; the rest are only ever picked by hand
+enum Style { pop, rock, postRock, rnb, boomBap, trap, house, breaks, funk, slowBurn, neoSoul, drill, jersey, garage, drumAndBass, techno, disco, synthwave, reggaeton, afrobeats, reggae, punk, metal, psychedelic, bossa, swingTime };
 
 struct BarHeard
 {
@@ -575,7 +575,7 @@ private:
         auto near = [] (double x, double centre, double width) { const double d = (x - centre) / width; return (float) std::exp (-0.5 * d * d); };
         auto up = [] (float x, float from, float to) { return clamp01 ((x - from) / (to - from)); };
         const float t = (float) bpm, deep = up (low, -12, -3), bright = up (high, -30, -12), busyness = up (busy, 0.1f, 0.6f), wide = up (-quietest, 6, 20);
-        float score[kStyles];
+        float score[kGuessed];
         score[pop]      = 0.55f + 0.35f * near (t, 112, 16);
         score[rock]     = 0.75f * near (t, 128, 26) * (0.35f + 0.65f * bright) * (0.5f + 0.5f * busyness) + 0.15f * (1 - deep);
         score[postRock] = (0.35f + 0.45f * wide) * (1.15f - 0.8f * busyness) * std::max (near (t, 132, 22), near (t, 74, 12)) + 0.12f;
@@ -586,7 +586,7 @@ private:
         score[breaks]   = near (t, 171, 9) * 0.95f;
         score[funk]     = near (t, 106, 9) * (0.25f + 1.6f * up (off, 0.05f, 0.3f)) * 0.8f;
         score[slowBurn] = near (t, 50, 11) * 0.95f + 0.25f * (1 - busyness) * near (t, 62, 12);
-        return (int) (std::max_element (score, score + kStyles) - score);
+        return (int) (std::max_element (score, score + kGuessed) - score);
     }
 };
 

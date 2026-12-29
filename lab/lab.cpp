@@ -807,7 +807,7 @@ void shots (const juce::File& folder, const juce::String& only, int preset)
             a = more;
         }
         if (p->getName() == "Lilt") a = labsong::makeVoice (48000, { 60, 62, 64, 67, 65, 64, 62, 64 }, 0.55);
-        if (p->getName() == "Swoon") notes = { { 100, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
+        if (p->getName() == "Swoon") notes = { { 100, juce::MidiMessage::noteOn (1, 37, 0.8f) }, { 200, juce::MidiMessage::noteOn (1, 44, 0.8f) }, { 300, juce::MidiMessage::noteOn (1, 62, 0.8f) } };
         // Pictures that scroll need to be looked at while it plays.
         for (int pos = 0; pos < a.getNumSamples(); pos += 1600)
         {
@@ -824,6 +824,22 @@ void shots (const juce::File& folder, const juce::String& only, int preset)
         if (auto stream = file.createOutputStream())
             juce::PNGImageFormat().writeImageToStream (image, *stream);
         std::cout << file.getFullPathName() << std::endl;
+
+        if (p->getName() == "Racket")
+            for (auto* child : editor->getChildComponent (0)->getChildren())
+                if (auto* canvas = dynamic_cast<Canvas*> (child))
+                    for (float y : { 100.0f, 250.0f })
+                    {
+                        // The prompt that sets which notes a row of drums sends.
+                        const juce::Point<float> at (40, y);
+                        const auto now = juce::Time::getCurrentTime();
+                        canvas->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, canvas, canvas, now, at, now, 1, false));
+                        canvas->tick();
+                        image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+                        const auto promptFile = folder.getChildFile ("racket notes " + juce::String ((int) y) + ".png");
+                        promptFile.deleteFile();
+                        if (auto stream = promptFile.createOutputStream()) juce::PNGImageFormat().writeImageToStream (image, *stream);
+                    }
 
         // And of the preset menu, which is a window of its own.
         for (auto* child : editor->getChildComponent (0)->getChildren())
@@ -965,6 +981,7 @@ int main (int argc, char** argv)
         if (args.size() < 2 || args[1] == "listening") testListening();
         if (args.size() < 2 || args[1] == "voices") testVoices();
         if (args.size() < 2 || args[1] == "instruments") testInstruments();
+        if (args.size() < 2 || args[1] == "hands") testHands();
         std::cout << (failures == 0 ? "All checks passed." : juce::String (failures) + " checks failed.") << std::endl;
         return failures == 0 ? 0 : 1;
     }

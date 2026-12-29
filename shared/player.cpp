@@ -6,7 +6,9 @@ namespace ldsp
 {
 const juce::StringArray& styleNames()
 {
-    static const juce::StringArray names { "Pop", "Rock", "Post-Rock", "R&B", "Boom Bap", "Trap", "House", "Breaks", "Funk", "Slow Burn" };
+    static const juce::StringArray names { "Pop", "Rock", "Post-Rock", "R&B", "Boom Bap", "Trap", "House", "Breaks", "Funk", "Slow Burn",
+                                           "Neo Soul", "Drill", "Jersey Club", "UK Garage", "Drum & Bass", "Techno", "Disco", "Synthwave",
+                                           "Reggaeton", "Afrobeats", "Reggae", "Punk", "Metal", "Psychedelic", "Bossa Nova", "Swing" };
     return names;
 }
 
@@ -21,7 +23,7 @@ std::vector<Param> playerParams()
 {
     juce::StringArray styles { "Style: Listen" };
     styles.addArray (styleNames());
-    return { offPanel (noDice (choice ("style", "Style", styles, 0, "Listen guesses from the tempo and the sound. Pick one if it guesses wrong."))),
+    return { offPanel (noDice (choice ("style", "Style", styles, 0, "Listen guesses from the tempo and the sound, among the first ten. Pick one if it guesses wrong, or for any of the others."))),
              offPanel (knob ("take", "Take", 1, 64, 1, Unit::whole, "Another go at the same part. The same number always plays the same thing.")),
              offPanel (sticky (toggle ("jam", "Jam", false, "Plays along while the project is stopped. Your first note is beat one, at the project's tempo."))),
              offPanel (sticky (toggle ("auto", "Auto", true, "Plays by itself. Switch it off once you've dragged its part into the project, so it only plays the notes it is sent."))) };
@@ -469,7 +471,7 @@ void Handle::mouseDrag (const juce::MouseEvent& e)
 }
 
 //==============================================================================
-PlayerCanvas::PlayerCanvas (Player& p, const juce::String& soundParam, const juce::StringArray& extraParams)
+PlayerCanvas::PlayerCanvas (Player& p, const juce::String& soundParam, const juce::StringArray& extraParams, std::vector<int> extraWidths)
     : Canvas (p), player (p), style (p, "style"), sound (p, soundParam), take (p, "take"), jam (p, "jam", "Jam"), automatic (p, "auto", "Auto"),
       dragSection (p.info.theme, "Drag section", "Drag this section into your project as MIDI. While stopped, click a bar to choose the section.", [this]
       {
@@ -484,6 +486,7 @@ PlayerCanvas::PlayerCanvas (Player& p, const juce::String& soundParam, const juc
           return view.song.end() > 0 ? player.writeMidi (0, view.song.end()) : player.canLead() ? player.writeMidi (0, 64) : juce::File();
       })
 {
+    widths = std::move (extraWidths);
     for (auto& id : extraParams)
     {
         extras.push_back (std::make_unique<Picker> (p, id));
@@ -506,9 +509,9 @@ void PlayerCanvas::resized()
     automatic.setBounds (top.removeFromLeft (56));
     auto bottom = getLocalBounds().reduced (22, 0).removeFromBottom (32).removeFromTop (24);
     dragSection.setBounds (bottom.removeFromLeft (118)); bottom.removeFromLeft (8);
-    dragSong.setBounds (bottom.removeFromLeft (138));
+    dragSong.setBounds (bottom.removeFromLeft (128));
     forget.setBounds (bottom.removeFromRight (68));
-    for (auto& e : extras) { bottom.removeFromLeft (8); e->setBounds (bottom.removeFromLeft (136)); }
+    for (size_t i = 0; i < extras.size(); ++i) { bottom.removeFromLeft (8); extras[i]->setBounds (bottom.removeFromLeft (i < widths.size() ? widths[i] : 136)); }
 }
 
 void PlayerCanvas::tick()

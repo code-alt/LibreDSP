@@ -17,6 +17,14 @@ struct Hit
     int slide = 0;
 };
 
+// Turns even eighths and sixteenths into a triplet shuffle.
+inline float shuffled (float at, float amount, int beat)
+{
+    if (amount <= 0 || beat != 4 || at < 0) return at;
+    const float start = 4 * std::floor (at / 4), x = at - start;
+    return start + lerp (x, x < 2 ? x * 4 / 3 : 8.0f / 3 + (x - 2) * 2 / 3, amount);
+}
+
 const juce::StringArray& styleNames();              // in the order of enum Style
 juce::StringArray keyChoices();                     // "Key: Listen", then C major to B major, then the minors
 std::vector<Param> playerParams();                  // Style, Take, Jam, Auto: each player adds them after its own
@@ -133,7 +141,7 @@ private:
 class PlayerCanvas : public Canvas, public juce::FileDragAndDropTarget
 {
 public:
-    PlayerCanvas (Player&, const juce::String& soundParam, const juce::StringArray& extraParams = {});
+    PlayerCanvas (Player&, const juce::String& soundParam, const juce::StringArray& extraParams = {}, std::vector<int> extraWidths = {});
     void resized() override;
     void paint (juce::Graphics&) override;
     void tick() override;
@@ -157,6 +165,7 @@ private:
     Bar take;
     Switch jam, automatic;
     std::vector<std::unique_ptr<Picker>> extras;
+    std::vector<int> widths;
     Handle dragSection, dragSong;
     juce::TextButton forget;
     uint32_t version = 0;

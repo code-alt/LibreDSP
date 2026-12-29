@@ -9,14 +9,14 @@ namespace
 {
 using namespace ldsp;
 
-enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, space, root, scale, sound, motion, rate, octaves, hold, swing, latch, shape, bassNote };
+enum { colour, strange, openness, smooth, strum, soft, ring, tone, wobble, space, root, scale, sound, motion, rate, octaves, hold, swing, latch, shape, bassNote, keyMode };
 enum { rhodes, grand, felt, fm, guitar, vibes, strings, organ, pad, pluck, notesOnly };   // up to strings: recordings
 enum { together, strumDown, arpUp, arpDown, arpUpDown, arpOutside, arpThumb, arpWander, pulse, offbeats };
-constexpr int kMost = 12, kLowKeys = 24, kLowCount = 9;   // C1 to G#1 change the chord instead of playing one
+constexpr int kMost = 12, kModes = 10;   // ten keys that change the chord instead of playing one: five kinds of chord, then five extensions
 
 const int scales[7][7] { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 1, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 } };
 const double rates[10] { 2, 1, 2.0 / 3, 0.75, 0.5, 1.0 / 3, 0.375, 0.25, 1.0 / 6, 0.125 };
-const char* const shapeNames[10] { "Auto", "Major", "Minor", "Sus", "Dim", "Aug", "6", "7", "Maj7", "9" };
+const char* const shapeNames[kModes + 1] { "Auto", "Major", "Minor", "Sus", "Dim", "Aug", "6", "7", "Maj7", "9", "11" };
 
 Info makeInfo()
 {
@@ -30,10 +30,10 @@ Info makeInfo()
     juce::StringArray roots;
     for (int r = 0; r < 12; ++r) roots.add ("Key: " + juce::String (noteName (r)));
     i.params = {
-        knob ("colour", "Colour", 0, 1, 0.35f, Unit::percent, "Plain three-note chords, then sevenths, ninths and beyond."),
+        knob ("colour", "Colour", 0, 1, 0.35f, Unit::percent, "Plain three-note chords, then sevenths, ninths and beyond. For Auto Chords and the keyboard in this window. With Hold, you add those yourself."),
         knob ("strange", "Strange", 0, 1, 0, Unit::percent, "Swaps in chords you wouldn't expect. A little is jazz, a lot is another planet. Each key keeps its own surprise."),
         knob ("open", "Open", 0, 1, 0.3f, Unit::percent, "Close together, or spread across the keyboard."),
-        knob ("smooth", "Smooth", 0, 1, 0.8f, Unit::percent, "Moves each note as little as possible between chords. At zero every chord starts from its root."),
+        knob ("smooth", "Inversions", 0, 1, 0.5f, Unit::percent, "None at zero: every chord is built up from the key you press. Higher turns chords over so your hands move less. A big jump up or down always goes there."),
         knob ("strum", "Strum", 0, 150, 8, Unit::ms, "Time between the notes of a chord.", 40),
         knob ("soft", "Soft", 0, 1, 0.1f, Unit::percent, "Fades each chord in."),
         knob ("ring", "Ring", 0.03f, 6, 0.6f, Unit::seconds, "How long chords ring after you let go.", 0.8f),
@@ -49,8 +49,9 @@ Info makeInfo()
         offPanel (knob ("gate", "Gate", 0.1f, 1.6f, 0.7f, Unit::percent, "How long each step of an arp or pulse lasts. Past 100% the notes run into each other.")),
         offPanel (knob ("swing", "Swing", 0, 1, 0, Unit::percent, "Pushes every other step late.")),
         offPanel (sticky (toggle ("latch", "Latch", false, "Keeps the chord going after you let go, until you play the next one."))),
-        offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, 10), 0, "Force a kind of chord. The lowest keys, C1 to G#1, do the same while you hold them."))),
+        offPanel (noDice (choice ("shape", "Shape", juce::StringArray (shapeNames, kModes + 1), 0, "Force a kind of chord."))),
         offPanel (toggle ("bass", "Bass", true, "Adds the root down low.")),
+        offPanel (sticky (choice ("keys", "Keys", { "Auto Chords", "Hold: Low", "Hold: Middle", "Hold: Lowest" }, 1, "Hold: your keys play plain chords, and ten marked keys change them while held: Minor and 9 together is a minor ninth. Auto Chords: every key picks its own."))),
     };
     i.presets = {
         { "Rhodes Chords", {}, "Everyday" },
@@ -131,10 +132,11 @@ Built chordFor (int note, int key, int mode, float rich, float odd, int forced, 
 
     int extra = rich < 0.2f ? 0 : rich < 0.48f ? 1 : rich < 0.72f ? 2 : rich < 0.9f ? 3 : 4;
     bool sixth = false;
-    // What the lowest keys, or the Shape menu, insist on.
+    const bool lydian = deg >= 0 && third == 4 && eleventh == 18;
+    // What the held keys, or the buttons, insist on.
     auto force = [&] (int which)
     {
-        if (which >= 1 && which <= 5) stack = two = false;
+        stack = two = false;
         switch (which)
         {
             case 1: third = 4; fifth = 7; if (seventh == 9) seventh = 11; ninth = 14; eleventh = 18; break;
@@ -145,21 +147,41 @@ Built chordFor (int note, int key, int mode, float rich, float odd, int forced, 
             case 6: sixth = true; extra = std::min (extra, 1); break;
             case 7: seventh = fifth == 6 ? 9 : 10; extra = 1; break;
             case 8: seventh = 11; extra = 1; break;
-            case 9: ninth = 14; extra = 2; break;
+            case 9: extra = 2; break;
+            case 10: extra = 3; break;
         }
     };
     if (forced > 0) force (forced);
-    for (int k = 0; k < kLowCount; ++k) if ((lowKeys >> k & 1u) != 0) force (k + 1);
+    for (int k = 0; k < kModes; ++k) if ((lowKeys >> k & 1u) != 0) force (k + 1);
+
+    // Extensions add up: 7 and 9 is a ninth, 6 and 7 is a thirteenth, and an eleventh brings the ninth along.
+    enum { ext6 = 1, ext7 = 2, extMaj7 = 4, ext9 = 8, ext11 = 16 };
+    const unsigned asked = lowKeys >> 5 | (forced > 5 ? 1u << (forced - 6) : 0u);
+    const bool thirteen = (asked & ext6) != 0 && (asked & (ext7 | extMaj7)) != 0, eleven = (asked & ext11) != 0;
+    bool noThird = false;
+    if (asked != 0) extra = eleven ? 3 : (asked & ext9) != 0 ? 2 : (asked & ext6) != 0 ? std::min (extra, 1) : 1;
+    if (thirteen) { sixth = false; extra = std::max (extra, 1); }
+    if (eleven || (asked & ext9) != 0) ninth = 14;
+    if (eleven)
+    {
+        // Over a major third the eleventh grates, so the third makes way, unless the key raises it anyway.
+        const bool raised = third == 4 && (fifth == 8 || lydian);
+        eleventh = raised ? 18 : 17;
+        noThird = third == 4 && ! raised;
+    }
 
     auto add = [&] (int step) { for (int k = 0; k < b.count; ++k) if ((b.steps[k] - step) % 12 == 0) return; if (b.count < kMost) b.steps[b.count++] = step; };
     if (stack) { for (int k = 0; k < 4 + (extra > 2 ? 1 : 0); ++k) add (5 * k); return b; }                      // fourths
     if (two)   { for (int x : { 0, third, fifth }) add (x); const int shift = what < 0.5f ? 14 : 18; for (int x : { 0, 4, 7 }) add (shift + x); return b; }   // two chords at once
-    add (0); add (third); add (fifth);
+    add (0);
+    if (! noThird) add (third);
+    add (fifth);
     if (sixth) add (9);
     else if (extra >= 1) add (seventh);
     if (extra >= 2) add (ninth == 13 ? (eleventh == 17 && third == 3 ? 17 : 14) : ninth);                        // a flat ninth is rarely what anyone wants
-    if (extra >= 3) add (third == 4 && eleventh == 17 ? 21 : eleventh);                                          // nor is a fourth against a major third
+    if (extra >= 3) add (! eleven && third == 4 && eleventh == 17 ? 21 : eleventh);                                          // nor is a fourth against a major third
     if (extra >= 4 && thirteenth != 20) add (thirteenth);
+    if (thirteen) add (21);
     return b;
 }
 
@@ -177,69 +199,83 @@ juce::String Built::name() const
     else
     {
         if (minorThird && ! majorThird) n << "m";
-        const juce::String top = has[21] && (seven || major) ? "13" : has[17] || (has[18] && (seven || major)) ? "11" : has[14] && (seven || major) ? "9" : "7";
+        const juce::String top = has[21] && (seven || major) ? "13" : has[17] ? "11" : has[14] && (seven || major) ? "9" : "7";
         if (major) n << "maj" << top;
         else if (seven) n << top;
         else if (any (9)) n << (has[14] ? "6/9" : "6");
         else if (has[14]) n << "add9";
-        if (! minorThird && ! majorThird) n << (any (5) ? "sus" : "5");
+        if (has[18] && majorThird) n << "#11";
+        if (! minorThird && ! majorThird && ! has[17]) n << (any (5) ? "sus" : "5");
         if (sharp) n << "+";
     }
     return n;
 }
 
-// Puts the chord on the keyboard: pressed key decides roughly where, the last chord decides exactly where.
-int voice (const Built& b, int pressed, float open, float smoothness, bool bass, const int* last, int lastCount, int* outNotes)
+// Puts the chord on the keyboard. Without inversions it stands on the key you pressed. With
+// them it turns over to stay near the last chord, but never far from where you are playing.
+int voice (const Built& b, float open, float turning, bool bass, const int* last, int lastCount, bool jumped, int* outNotes)
 {
-    int pcs[kMost], n = 0;
+    const int spread = open < 0.3f ? 0 : open < 0.6f ? 1 : open < 0.85f ? 2 : 3;
+    int upright[kMost], pcs[kMost], n = 0, m = 0;
     for (int i = 0; i < b.count; ++i)
     {
-        if (b.count > 5 && i == 2 && b.steps[i] == 7) continue;      // the fifth is the first to go when it gets crowded
-        if (bass && b.count > 4 && i == 0) continue;                 // the bass has the root
+        if (b.count > 5 && b.steps[i] == 7) continue;      // the fifth is the first to go when it gets crowded
+        upright[m++] = b.root + b.steps[i];
+        if (bass && b.count > 4 && i == 0) continue;       // the bass has the root
         pcs[n++] = ((b.root + b.steps[i]) % 12 + 12) % 12;
     }
-    const float centre = 62.0f + 12.0f * (float) ((int) std::floor ((float) pressed / 12.0f) - 5) + 3.0f * open;
-    float best = 1.0e9f;
+    // Opened up from the root, which stays at the bottom.
+    std::sort (upright, upright + m);
+    if (spread == 1 && m > 2) upright[1] += 12;
+    if (spread >= 2) for (int i = 1; i < m; i += 2) upright[i] += 12;
+    if (spread == 3) upright[0] -= 12;
+    std::sort (upright, upright + m);
+    while (upright[m - 1] > 108) for (int i = 0; i < m; ++i) upright[i] -= 12;
+    float centre = 0;
+    for (int i = 0; i < m; ++i) centre += (float) upright[i] / (float) m;
+
     int chosen[kMost] {};
-    const int spread = open < 0.3f ? 0 : open < 0.6f ? 1 : open < 0.85f ? 2 : 3;
-    for (int turn = 0; turn < n; ++turn)
-        for (int octave = 2; octave <= 7; ++octave)
-        {
-            int v[kMost];
-            // Smooth picks from every order of the notes; otherwise they are stacked the way the chord is spelled.
-            int sorted[kMost];
-            std::copy_n (pcs, n, sorted);
-            if (smoothness > 0.05f) std::sort (sorted, sorted + n);
-            v[0] = sorted[turn % n] + 12 * octave;
-            if (smoothness <= 0.05f && turn > 0) continue;
-            for (int i = 1; i < n; ++i) { v[i] = sorted[(turn + i) % n]; while (v[i] <= v[i - 1]) v[i] += 12; }
-            if (spread == 1 && n > 2) v[n - 2] -= 12;
-            if (spread >= 2) for (int i = 1; i < n; i += 2) v[i] += 12;
-            if (spread == 3) v[0] -= 12;
-            std::sort (v, v + n);
-            float mean = 0, cost = 0;
-            for (int i = 0; i < n; ++i) mean += (float) v[i] / (float) n;
-            cost = std::fabs (mean - centre) * (lastCount > 0 ? lerp (1.0f, 0.32f, smoothness) : 1.0f);
-            if (lastCount > 0)
+    if (turning < 0.02f) { n = m; std::copy_n (upright, m, chosen); }
+    else
+    {
+        std::sort (pcs, pcs + n);
+        const float pull = std::pow (turning, 0.6f), reach = jumped ? 3.0f : lerp (3.0f, 6.0f, pull);   // so the middle of the knob already does something
+        float best = 1.0e9f;
+        for (int turn = 0; turn < n; ++turn)
+            for (int octave = 1; octave <= 8; ++octave)
             {
-                float moved = 0;
-                for (int i = 0; i < n; ++i)
+                int v[kMost];
+                v[0] = pcs[turn] + 12 * octave;
+                for (int i = 1; i < n; ++i) { v[i] = pcs[(turn + i) % n]; while (v[i] <= v[i - 1]) v[i] += 12; }
+                if (spread == 1 && n > 2) v[n - 2] -= 12;
+                if (spread >= 2) for (int i = 1; i < n; i += 2) v[i] += 12;
+                if (spread == 3) v[0] -= 12;
+                std::sort (v, v + n);
+                float mean = 0;
+                for (int i = 0; i < n; ++i) mean += (float) v[i] / (float) n;
+                const float away = std::fabs (mean - centre);
+                float cost = away * (lastCount > 0 ? lerp (0.7f, 0.05f, pull) : 1.0f) + 12 * std::max (0.0f, away - reach);
+                if (lastCount > 0)
                 {
-                    int near = 99;
-                    for (int j = 0; j < lastCount; ++j) near = std::min (near, std::abs (v[i] - last[j]));
-                    moved += (float) near / (float) n;
+                    float moved = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        int near = 99;
+                        for (int j = 0; j < lastCount; ++j) near = std::min (near, std::abs (v[i] - last[j]));
+                        moved += (float) near / (float) n;
+                    }
+                    cost += pull * (1.6f * moved + 0.25f * (float) std::abs (v[n - 1] - last[lastCount - 1]));
                 }
-                cost += 1.6f * smoothness * moved + 0.5f * smoothness * (float) std::abs (v[n - 1] - last[lastCount - 1]) * 0.5f;
+                for (int i = 1; i < n; ++i)
+                {
+                    if (v[i] - v[i - 1] < 3 && v[i - 1] < 52) cost += 6;         // mud
+                    if (v[i] - v[i - 1] == 1 && i == n - 1) cost += 1.5f;        // a semitone on top is harsh
+                }
+                if (v[0] < 36) cost += (float) (36 - v[0]);
+                if (v[n - 1] > 108) cost += 20.0f * (float) (v[n - 1] - 108);
+                if (cost < best) { best = cost; std::copy_n (v, n, chosen); }
             }
-            for (int i = 1; i < n; ++i)
-            {
-                if (v[i] - v[i - 1] < 3 && v[i - 1] < 52) cost += 6;         // mud
-                if (v[i] - v[i - 1] == 1 && i == n - 1) cost += 1.5f;        // a semitone on top is harsh
-            }
-            if (v[0] < 41) cost += (float) (41 - v[0]);
-            if (v[n - 1] > 96) cost += (float) (v[n - 1] - 96);
-            if (cost < best) { best = cost; std::copy_n (v, n, chosen); }
-        }
+    }
     int count = 0;
     if (bass)
     {
@@ -382,9 +418,11 @@ public:
     std::atomic<uint8_t> lit[128];                    // notes sounding now, for the picture
     std::atomic<int> fromWindow { -1 };               // key held with the mouse
     std::atomic<int> lastKey { -1 };
-    std::atomic<unsigned> lowKeys { 0 };
+    std::atomic<unsigned> lowKeys { 0 }, lastMods { 0 };
+    std::atomic<bool> lastPlain { false };
 
-    Built build (int note, unsigned forced) const { return chordFor (note, (int) val (root), (int) val (scale), val (colour), val (strange), (int) val (shape), forced); }
+    int firstMode() const { static constexpr int at[4] { -1, 36, 48, 24 }; return at[(int) val (keyMode)]; }   // the lowest of the held keys
+    Built build (int note, unsigned mods, bool plain) const { return chordFor (note, (int) val (root), (int) val (scale), plain ? 0.0f : val (colour), val (strange), (int) val (shape), mods); }
 
     // What has been played, as a MIDI file: the last phrase only, or everything since the last long pause.
     juce::File played (bool phrase) const override
@@ -449,7 +487,7 @@ public:
     }
 
 private:
-    struct Held { int key = -1, count = 0, skip = 0, step = 0, lastStep = -1; float velocity = 0; int notes[kMost] {}; bool down = false, first = false, played = false; uint32_t order = 0; };   // skip: 1 if the bass holds its own note
+    struct Held { int key = -1, count = 0, skip = 0, step = 0, lastStep = -1; float velocity = 0; int notes[kMost] {}; bool down = false, first = false, played = false, plain = false; uint32_t order = 0; };   // skip: 1 if the bass holds its own note
     struct Due { int64_t at = -1; int note = 0, owner = -1; float velocity = 0; uint32_t id = 0; };   // velocity 0: note off, for the note started with the same id
 
     bool keepAwake() const override
@@ -466,8 +504,9 @@ private:
         room.prepare (sr);
         for (auto& h : held) h = {};
         pedal = false;
-        lowHeld = 0;
+        clearModes();
         lastCount = 0;
+        lastPressed = -1;
         mouseKey = -1;
     }
 
@@ -490,22 +529,63 @@ private:
     {
         if (m.isNoteOn())
         {
-            if (const int k = m.getNoteNumber() - kLowKeys; k >= 0 && k < kLowCount) { lowHeld |= 1u << k; lowKeys = lowHeld; }
-            else press (m.getNoteNumber(), m.getFloatVelocity(), offset);
+            const int from = firstMode(), k = m.getNoteNumber() - from;
+            if (from >= 0 && k >= 0 && k < kModes)
+            {
+                modeNote[k] = m.getNoteNumber();
+                lowHeld |= 1u << k;
+                lowKeys = lowHeld;
+                Held* newest = nullptr;
+                for (auto& h : held) if (h.key >= 0 && h.down && h.plain && (newest == nullptr || h.order > newest->order)) newest = &h;
+                if (newest != nullptr) amend (*newest, offset);
+            }
+            else press (m.getNoteNumber(), m.getFloatVelocity(), offset, from >= 0);
         }
         else if (m.isNoteOff())
         {
-            if (const int k = m.getNoteNumber() - kLowKeys; k >= 0 && k < kLowCount) { lowHeld &= ~(1u << k); lowKeys = lowHeld; }
-            else for (auto& h : held) if (h.key == m.getNoteNumber() && h.down) { h.down = false; if (! pedal && val (latch) < 0.5f) letGo (h, offset); }
+            for (int k = 0; k < kModes; ++k)
+                if (modeNote[k] == m.getNoteNumber()) { modeNote[k] = -1; lowHeld &= ~(1u << k); lowKeys = lowHeld; return; }
+            for (auto& h : held) if (h.key == m.getNoteNumber() && h.down) { h.down = false; if (! pedal && val (latch) < 0.5f) letGo (h, offset); }
         }
         else if (m.isSustainPedalOn()) pedal = true;
         else if (m.isSustainPedalOff()) { pedal = false; if (val (latch) < 0.5f) for (auto& h : held) if (h.key >= 0 && ! h.down) letGo (h, offset); }
-        else if (m.isAllNotesOff() || m.isAllSoundOff()) { for (auto& h : held) if (h.key >= 0) letGo (h, offset); }
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) { clearModes(); for (auto& h : held) if (h.key >= 0) letGo (h, offset); }
         else if (m.isPitchWheel()) { bend = std::exp2 ((float) (m.getPitchWheelValue() - 8192) / 8192.0f / 6.0f); send (m, offset); }
         else if (! m.isSustainPedalOn()) send (m, offset);
     }
 
-    void press (int key, float velocity, int offset)
+    void clearModes() { lowHeld = 0; lowKeys = 0; for (auto& k : modeNote) k = -1; }
+
+    // A mode key arrived while the chord was already sounding: change only the notes that differ.
+    void amend (Held& h, int offset)
+    {
+        const auto b = build (h.key, lowHeld, true);
+        lastMods.store (lowHeld, std::memory_order_relaxed);
+        int fresh[kMost] {};
+        const bool bass = val (bassNote) > 0.5f;
+        const int count = voice (b, val (openness), val (smooth), bass, last, lastCount, false, fresh);
+        auto in = [] (const int* notes, int n, int note) { return std::find (notes, notes + n, note) != notes + n; };
+        const int how = (int) val (motion), skip = lowest (fresh, count, bass);
+        const bool whole = how <= strumDown;
+        if (whole || (h.skip > 0 && fresh[0] != h.notes[0]))
+        {
+            const int still = whole ? count : 0, mine = whole ? h.count : 0;
+            for (auto& d : due) if (d.at >= 0 && d.owner == h.key && d.velocity > 0 && ! in (fresh, still, d.note)) d.at = -1;
+            for (auto& s : owned) if (s.owner == h.key && ! in (fresh, still, s.note)) { off (s.note, offset); s.owner = -1; }
+            for (int i = 0; i < (whole ? count : 1); ++i)
+                if (! in (h.notes, mine, fresh[i])) plan (offset, fresh[i], h.velocity * 0.9f, h.key);
+        }
+        h.count = count;
+        h.skip = how > strumDown && how < pulse ? skip : 0;
+        std::copy_n (fresh, count, h.notes);
+        keepLast (h, skip);
+    }
+
+    // 1 if the first note is the bass, which doesn't take part in the next chord's voice leading.
+    static int lowest (const int* notes, int count, bool bass) { return bass && count > 1 && notes[1] - notes[0] > 2 && notes[0] < 44 ? 1 : 0; }
+    void keepLast (const Held& h, int skip) { lastCount = h.count - skip; std::copy_n (h.notes + skip, lastCount, last); }
+
+    void press (int key, float velocity, int offset, bool plain)
     {
         if (val (latch) > 0.5f && ! pedal && std::none_of (held, held + 8, [] (auto& h) { return h.key >= 0 && h.down; }))
             for (auto& h : held) if (h.key >= 0) letGo (h, offset);   // the next chord replaces the latched one
@@ -515,18 +595,21 @@ private:
         for (auto& h : held) { if (h.key < 0 && slot == nullptr) slot = &h; alone &= h.key < 0; }
         if (slot == nullptr) { letGo (held[0], offset); slot = &held[0]; }
         auto& h = *slot;
-        const auto b = build (key, lowHeld);
+        const unsigned mods = plain ? lowHeld : 0;
+        const auto b = build (key, mods, plain);
+        lastPlain.store (plain, std::memory_order_relaxed);
+        lastMods.store (mods, std::memory_order_relaxed);
         h = {};
+        h.plain = plain;
         h.key = key;
         h.down = true;
         h.velocity = velocity;
-        h.count = voice (b, key, val (openness), val (smooth), val (bassNote) > 0.5f, last, lastCount, h.notes);
-        // Bass notes don't take part in the next chord's voice leading.
+        h.count = voice (b, val (openness), val (smooth), val (bassNote) > 0.5f, last, lastCount, lastPressed >= 0 && std::abs (key - lastPressed) > 7, h.notes);
+        lastPressed = key;
         h.order = ++presses;
         h.first = alone;
-        const int skip = val (bassNote) > 0.5f && h.count > 1 && h.notes[1] - h.notes[0] > 2 && h.notes[0] < 44 ? 1 : 0;
-        lastCount = h.count - skip;
-        std::copy_n (h.notes + skip, lastCount, last);
+        const int skip = lowest (h.notes, h.count, val (bassNote) > 0.5f);
+        keepLast (h, skip);
         lastKey.store (key, std::memory_order_relaxed);
 
         const int how = (int) val (motion);
@@ -626,11 +709,12 @@ private:
 
     void render (float* l, float* r, int n) override
     {
+        if (const int from = firstMode(); from != modesFrom) { if (modesFrom != -2) clearModes(); modesFrom = from; }
         if (const int k = fromWindow.load (std::memory_order_relaxed); k != mouseKey)
         {
             if (mouseKey >= 0) for (auto& h : held) if (h.key == mouseKey) letGo (h, 0);
             mouseKey = k;
-            if (k >= 0) press (k, 0.75f, 0);
+            if (k >= 0) press (k, 0.75f, 0, false);
         }
 
         // Arps and pulses, on the project's beat when it runs and on their own when it doesn't.
@@ -771,6 +855,7 @@ private:
     std::atomic<uint32_t> logged { 0 };
     int counts[128] {}, last[kMost] {}, lastCount = 0, starts = 0, mouseKey = -1;
     unsigned lowHeld = 0;
+    int modeNote[kModes] { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, modesFrom = -2, lastPressed = -1;
     bool pedal = false;
     int64_t clock = 0;
     double quarter = 0, reached = -1.0e9;
@@ -787,12 +872,12 @@ private:
 //==============================================================================
 struct SwoonCanvas : Canvas
 {
-    explicit SwoonCanvas (Swoon& s) : Canvas (s), swoon (s), rootBox (s, "root"), scaleBox (s, "scale"), soundBox (s, "sound"), motionBox (s, "motion"), rateBox (s, "rate"), octaveBox (s, "octaves"), gateBar (s, "gate"), swingBar (s, "swing"), bass (s, "bass", "Bass"), latched (s, "latch", "Latch"),
+    explicit SwoonCanvas (Swoon& s) : Canvas (s), swoon (s), rootBox (s, "root"), scaleBox (s, "scale"), soundBox (s, "sound"), motionBox (s, "motion"), rateBox (s, "rate"), octaveBox (s, "octaves"), keysBox (s, "keys"), gateBar (s, "gate"), swingBar (s, "swing"), bass (s, "bass", "Bass"), latched (s, "latch", "Latch"),
         dragLast (s.info.theme, "Drag last phrase", "Drag only the last thing you played into the project as MIDI: everything since you last lifted your hands for a couple of seconds.", [&s] { return s.played (true); }),
         dragAll (s.info.theme, "Drag everything", "Drag all of it as MIDI, short pauses included, back to the last time you stopped for four bars.", [&s] { return s.played (false); })
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &rootBox, &scaleBox, &soundBox, &motionBox, &rateBox, &octaveBox, &gateBar, &swingBar, &bass, &latched, &dragLast, &dragAll }) addAndMakeVisible (*c);
-        getProperties().set ("hint", "Click a key to hear its chord. The buttons force a kind of chord, and so do keys C1 to G#1 while you hold them.");
+        for (auto* c : std::initializer_list<juce::Component*> { &rootBox, &scaleBox, &soundBox, &motionBox, &rateBox, &octaveBox, &keysBox, &gateBar, &swingBar, &bass, &latched, &dragLast, &dragAll }) addAndMakeVisible (*c);
+        getProperties().set ("hint", "Click a key to hear its chord. The buttons force a kind of chord. On your own keyboard, hold the marked keys and add them up.");
     }
 
     void resized() override
@@ -810,11 +895,13 @@ struct SwoonCanvas : Canvas
         octaveBox.setBounds (moves.removeFromLeft (106)); moves.removeFromLeft (8);
         gateBar.setBounds (moves.removeFromLeft (118));   moves.removeFromLeft (8);
         swingBar.setBounds (moves.removeFromLeft (118));  moves.removeFromLeft (8);
-        latched.setBounds (moves.removeFromLeft (62));
+        latched.setBounds (moves.removeFromLeft (62));    moves.removeFromLeft (8);
+        keysBox.setBounds (moves);
     }
 
     juce::Rectangle<float> board() const { return getLocalBounds().toFloat().reduced (22, 0).withTrimmedTop (184).withTrimmedBottom (12); }
-    juce::Rectangle<float> button (int i) const { return { 878.0f - 62.0f * (float) (10 - i) + 4, 114, 58, 34 }; }
+    juce::Rectangle<float> button (int i) const { return { 878.0f - 56.0f * (float) (kModes + 1 - i) + 4, 114, 52, 34 }; }
+    int modeAt (int note) const { const int from = swoon.firstMode(), k = note - from; return from >= 0 && k >= 0 && k < kModes ? k : -1; }
 
     static constexpr int kFirst = 36, kWhites = 35;   // five octaves
     static int white (int i) { static constexpr int w[7] { 0, 2, 4, 5, 7, 9, 11 }; return kFirst + 12 * (i / 7) + w[i % 7]; }
@@ -841,17 +928,17 @@ struct SwoonCanvas : Canvas
         g.fillAll (t.ground.interpolatedWith (juce::Colours::black, 0.16f));
 
         const int last = swoon.lastKey.load();
-        const auto built = last >= 0 ? swoon.build (last, swoon.lowKeys.load()) : Built();
+        const auto built = last >= 0 ? swoon.build (last, swoon.lastMods.load(), swoon.lastPlain.load()) : Built();
         g.setColour (t.ink);
         g.setFont (serif (46.0f));
-        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 94, 300, 70), juce::Justification::centredLeft);
+        g.drawText (last >= 0 ? built.name() : juce::String ("Press a key"), juce::Rectangle<float> (22, 94, 238, 70), juce::Justification::centredLeft);
 
         const int forced = (int) swoon.val (shape);
         const unsigned lowKeys = swoon.lowKeys.load();
         g.setFont (sans (15.0f));
-        for (int i = 0; i < 10; ++i)
+        for (int i = 0; i <= kModes; ++i)
         {
-            const bool on = i == forced || (i > 0 && (lowKeys >> (i - 1) & 1u) != 0);
+            const bool on = (i == forced && (i > 0 || lowKeys == 0)) || (i > 0 && (lowKeys >> (i - 1) & 1u) != 0);
             g.setColour (on ? t.accent : t.ink.withAlpha (button (i).contains (getMouseXYRelative().toFloat()) ? 0.22f : 0.12f));
             g.fillRoundedRectangle (button (i), 3);
             g.setColour (on ? t.ground : t.ink);
@@ -868,6 +955,22 @@ struct SwoonCanvas : Canvas
                 const bool lit = swoon.lit[n].load() != 0, mine = inScale (((n - key) % 12 + 12) % 12, s) >= 0;
                 g.setColour (lit ? t.accent : black == 1 ? t.ground.interpolatedWith (juce::Colours::black, 0.55f) : t.ink.withMultipliedBrightness (mine ? 1.0f : 0.72f));
                 g.fillRoundedRectangle (area, 2);
+                if (const int k = modeAt (n); k >= 0)
+                {
+                    // Keys that change the chord carry the name of what they do.
+                    const bool down = k + 1 == forced || (lowKeys >> k & 1u) != 0;
+                    g.setColour (down ? t.accent : black == 1 ? t.ground.interpolatedWith (juce::Colours::black, 0.30f) : t.ink.interpolatedWith (t.ground, 0.38f));
+                    g.fillRoundedRectangle (area, 2);
+                    if (black == 1) { g.setColour (t.ground.interpolatedWith (juce::Colours::black, 0.16f)); g.drawRoundedRectangle (area, 2, 1.5f); }
+                    if (lit) { g.setColour (t.accent); g.fillRect (area.withTop (area.getBottom() - 5)); }
+                    juce::Graphics::ScopedSaveState keep (g);
+                    g.setColour (black == 1 && ! down ? t.ink : t.ground.interpolatedWith (juce::Colours::black, 0.4f));
+                    g.setFont (sans (14.0f));
+                    const auto spot = area.withTop (area.getBottom() - 60).withTrimmedBottom (10);
+                    g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, spot.getCentreX(), spot.getCentreY()));
+                    g.drawText (shapeNames[k + 1], juce::Rectangle<float> (spot.getHeight(), 18).withCentre (spot.getCentre()), juce::Justification::centredLeft);
+                    continue;
+                }
                 if (black == 1) { g.setColour (t.ground.interpolatedWith (juce::Colours::black, 0.16f)); g.drawRoundedRectangle (area, 2, 1.5f); }
                 if (mine && ! lit)
                 {
@@ -885,16 +988,19 @@ struct SwoonCanvas : Canvas
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        for (int i = 0; i < 10; ++i)
-            if (button (i).contains (e.position)) { plugin.setParam ("shape", i == (int) swoon.val (shape) ? 0.0f : (float) i); return; }
-        swoon.fromWindow = keyAt (e.position);
+        auto choose = [&] (int i) { plugin.setParam ("shape", i == (int) swoon.val (shape) ? 0.0f : (float) i); };
+        for (int i = 0; i <= kModes; ++i)
+            if (button (i).contains (e.position)) { choose (i); return; }
+        const int key = keyAt (e.position);
+        if (const int k = modeAt (key); key >= 0 && k >= 0) { choose (k + 1); return; }
+        swoon.fromWindow = key;
     }
-    void mouseDrag (const juce::MouseEvent& e) override { if (swoon.fromWindow.load() >= 0) if (const int k = keyAt (e.position); k >= 0) swoon.fromWindow = k; }
+    void mouseDrag (const juce::MouseEvent& e) override { if (swoon.fromWindow.load() >= 0) if (const int k = keyAt (e.position); k >= 0 && modeAt (k) < 0) swoon.fromWindow = k; }
     void mouseUp (const juce::MouseEvent&) override { swoon.fromWindow = -1; }
     ~SwoonCanvas() override { swoon.fromWindow = -1; }
 
     Swoon& swoon;
-    Picker rootBox, scaleBox, soundBox, motionBox, rateBox, octaveBox;
+    Picker rootBox, scaleBox, soundBox, motionBox, rateBox, octaveBox, keysBox;
     Bar gateBar, swingBar;
     Switch bass, latched;
     Handle dragLast, dragAll;

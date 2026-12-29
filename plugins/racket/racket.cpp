@@ -13,6 +13,17 @@ enum { spice, energy, busy, fills, lockIn, swing, loose, punch, room, kit, first
 enum Drum { kick = 36, stick = 37, snare = 38, clap = 39, floorTom = 41, closed = 42, pedal = 44, lowTom = 45, open = 46, midTom = 47, crash = 49, highTom = 50, ride = 51, tambourine = 54, bell = 56, shaker = 70 };
 enum { studioKit, bigKit, jazzKit, brushKit, dustyKit, eightKit, nineKit, trapKit, ironKit, notesOnly };
 
+// Every sound it plays, in the order the window lists them. Which note each one sends is up to you.
+struct Piece { int note; const char* name; int lane; };
+constexpr Piece pieces[] { { crash, "Crash", 0 }, { ride, "Ride", 0 }, { bell, "Bell", 0 },
+                           { closed, "Closed hat", 1 }, { open, "Open hat", 1 }, { pedal, "Pedal hat", 1 }, { shaker, "Shaker", 1 }, { tambourine, "Tambourine", 1 },
+                           { highTom, "High tom", 2 }, { midTom, "Mid tom", 2 }, { lowTom, "Low tom", 2 }, { floorTom, "Floor tom", 2 },
+                           { snare, "Snare", 3 }, { clap, "Clap", 3 }, { stick, "Side stick", 3 }, { kick, "Kick", 4 } };
+constexpr int kPieces = (int) std::size (pieces);
+constexpr const char* laneNames[5] { "Cymbals", "Hats", "Toms", "Snare", "Kick" };
+juce::String noteParam (int piece) { return "note" + juce::String (pieces[piece].note); }
+int pieceFor (int note) { for (int i = 0; i < kPieces; ++i) if (pieces[i].note == note) return i; return -1; }
+
 Info makeInfo()
 {
     Info i;
@@ -35,6 +46,8 @@ Info makeInfo()
         offPanel (choice ("kit", "Kit", { "Kit: Studio", "Kit: Big Room", "Kit: Jazz", "Kit: Brushes", "Kit: Dusty", "Kit: 808", "Kit: 909", "Kit: Trap", "Kit: Iron", "Notes only" }, 0, "The built-in sounds. Notes go out either way, for any other drum instrument. Play these from your own keys or pads too.")),
     };
     for (auto& p : playerParams()) i.params.push_back (p);
+    for (int k = 0; k < kPieces; ++k)
+        i.params.push_back (offPanel (sticky (knob (noteParam (k), juce::String (pieces[k].name) + " note", 0, 127, (float) pieces[k].note, Unit::whole, "The note this drum sends and answers to."))));
     auto s = [] (int style) { return (float) (style + 1); };
     i.presets = {
         { "Song Drummer", {}, "Everyday" },
@@ -54,6 +67,22 @@ Info makeInfo()
         { "Break Science", { { "style", s (breaks) }, { "kit", dustyKit }, { "spice", .6f }, { "busy", .7f }, { "fills", .6f }, { "loose", .15f }, { "punch", .7f } }, "Styles" },
         { "Ghost Notes", { { "style", s (funk) }, { "spice", .5f }, { "busy", .65f }, { "loose", .35f }, { "lockin", .6f } }, "Styles" },
         { "Brushes At Closing", { { "style", s (slowBurn) }, { "kit", brushKit }, { "spice", .2f }, { "busy", .35f }, { "loose", .55f }, { "fills", .3f }, { "punch", .1f }, { "room", .15f } }, "Styles" },
+        { "Behind The Beat", { { "style", s (neoSoul) }, { "kit", dustyKit }, { "spice", .35f }, { "busy", .45f }, { "loose", .7f }, { "fills", .25f }, { "punch", .4f } }, "Styles" },
+        { "Sliding Hats", { { "style", s (drill) }, { "kit", trapKit }, { "spice", .45f }, { "busy", .5f }, { "loose", .03f }, { "fills", .3f }, { "lockin", .3f } }, "Styles" },
+        { "Five Kicks", { { "style", s (jersey) }, { "kit", nineKit }, { "spice", .3f }, { "busy", .5f }, { "loose", .03f }, { "punch", .6f } }, "Styles" },
+        { "Two Step", { { "style", s (garage) }, { "kit", nineKit }, { "spice", .3f }, { "busy", .5f }, { "loose", .12f }, { "fills", .3f }, { "lockin", .25f } }, "Styles" },
+        { "Rollers", { { "style", s (drumAndBass) }, { "kit", dustyKit }, { "spice", .4f }, { "busy", .6f }, { "loose", .1f }, { "fills", .45f }, { "punch", .7f }, { "lockin", .25f } }, "Styles" },
+        { "Warehouse", { { "style", s (techno) }, { "kit", nineKit }, { "spice", .2f }, { "busy", .5f }, { "loose", 0 }, { "fills", .2f }, { "punch", .7f }, { "room", .3f } }, "Styles" },
+        { "Mirror Ball", { { "style", s (disco) }, { "spice", .2f }, { "busy", .55f }, { "loose", .2f }, { "fills", .45f }, { "punch", .5f } }, "Styles" },
+        { "Neon", { { "style", s (synthwave) }, { "kit", bigKit }, { "spice", .1f }, { "busy", .5f }, { "loose", .03f }, { "fills", .5f }, { "punch", .7f }, { "room", .3f } }, "Styles" },
+        { "Dembow", { { "style", s (reggaeton) }, { "kit", eightKit }, { "spice", .2f }, { "busy", .45f }, { "loose", .05f }, { "fills", .25f }, { "punch", .5f } }, "Styles" },
+        { "Sunset Shakers", { { "style", s (afrobeats) }, { "kit", dustyKit }, { "spice", .3f }, { "busy", .55f }, { "loose", .25f }, { "fills", .3f } }, "Styles" },
+        { "One Drop", { { "style", s (reggae) }, { "spice", .2f }, { "busy", .45f }, { "loose", .4f }, { "fills", .35f }, { "room", .2f } }, "Styles" },
+        { "Basement Show", { { "style", s (punk) }, { "kit", bigKit }, { "spice", .2f }, { "busy", .5f }, { "fills", .6f }, { "loose", .4f }, { "energy", .4f }, { "punch", .8f }, { "room", .15f } }, "Styles" },
+        { "Double Kick", { { "style", s (metal) }, { "spice", .3f }, { "busy", .6f }, { "fills", .7f }, { "loose", .08f }, { "energy", .3f }, { "punch", .8f } }, "Styles" },
+        { "Slow Kaleidoscope", { { "style", s (psychedelic) }, { "kit", dustyKit }, { "spice", .45f }, { "busy", .55f }, { "fills", .6f }, { "loose", .45f }, { "punch", .7f }, { "room", .4f } }, "Styles" },
+        { "Side Stick", { { "style", s (bossa) }, { "kit", jazzKit }, { "spice", .15f }, { "busy", .5f }, { "fills", .2f }, { "loose", .3f }, { "punch", .1f }, { "room", .15f } }, "Styles" },
+        { "Ride Cymbal", { { "style", s (swingTime) }, { "kit", jazzKit }, { "spice", .35f }, { "busy", .45f }, { "fills", .35f }, { "loose", .4f }, { "punch", .05f }, { "room", .2f } }, "Styles" },
         { "Trips Over Itself", { { "spice", .85f }, { "busy", .5f }, { "fills", .5f }, { "loose", .3f } }, "Strange" },
         { "Broken Machine", { { "kit", ironKit }, { "spice", 1 }, { "busy", .7f }, { "fills", .7f }, { "loose", 0 }, { "lockin", .7f } }, "Strange" },
         { "End Of The World", { { "style", s (postRock) }, { "kit", ironKit }, { "spice", .55f }, { "busy", .5f }, { "fills", 1 }, { "energy", .5f }, { "loose", .2f }, { "room", .7f } }, "Strange" },
@@ -64,7 +93,7 @@ Info makeInfo()
 }
 
 //==============================================================================
-// One bar of sixteenths per string. Digits are how hard, '-' is nothing.
+// One bar of sixteenths per string. Digits are how hard, '-' is nothing, 'o' is an open hat.
 struct Groove
 {
     const char* kick[3][2];   // quiet, normal, big; two of each
@@ -74,6 +103,11 @@ struct Groove
     int top[3];               // what plays the time
     float swing, late;        // late: how far the backbeat sits behind, in sixteenths
     bool hands;               // a person with sticks rather than a machine
+    bool own = false;         // the kick pattern is the style, so the song doesn't get to change it
+    float shuffle = 0;        // triplets instead of straight eighths
+    const char* other = nullptr;   // the backbeat in every second bar, if it differs
+    int extra = 0;            // one more instrument, and what it plays
+    const char* extraPart = nullptr;
 };
 
 const Groove grooves[kStyles] {
@@ -90,13 +124,45 @@ const Groove grooves[kStyles] {
     /* trap */     { { { "9---------------", "9---------7-----" }, { "9-----8---------", "9--8------8-----" }, { "9--8--8---8---8-", "9-----8---8--8--" } },
                      { "--------7-------", "--------9-------" }, { "6-----5-6-----5-", "7-5-7-5-7-5-7-5-", "8-5-85858-5-8585" }, { stick, clap, clap }, { closed, closed, closed }, 0, 0, false },
     /* house */    { { { "8---8---8---8---", "8---8---8---8---" }, { "9---9---9---9---", "9---9---9---9---" }, { "9---9---9---9---", "9---9---9---9-7-" } },
-                     { "----------------", "----8-------8---" }, { "--5---5---5---5-", "4-7-4-7-4-7-4-7-", "5474547454745474" }, { stick, clap, clap }, { closed, open, open }, 0.1f, 0, false },
+                     { "----------------", "----8-------8---" }, { "--5---5---5---5-", "4-7-4-7-4-7-4-7-", "5474547454745474" }, { stick, clap, clap }, { closed, open, open }, 0.1f, 0, false, true },
     /* breaks */   { { { "8---------7-----", "8---------------" }, { "9-8-------89----", "9---------9-----" }, { "9-8-------89----", "9-8---8---9---7-" } },
                      { "----6-------6---", "----9--3-4--9--4" }, { "6---4---6---4---", "7-5-7-5-7-5-7-5-", "8-6-8-6-8-6-8-6-" }, { stick, snare, snare }, { closed, closed, ride }, 0.06f, 0, true },
     /* funk */     { { { "9---------7-----", "9-----7---------" }, { "9-7---7---8--7--", "9------7--8-----" }, { "9-7---7---8--7--", "9--7--7-7-8--7--" } },
                      { "----7-------7---", "----9--3-3-39--3" }, { "7-4-7-4-7-4-7-4-", "7464746474647464", "8575857585758575" }, { stick, snare, snare }, { closed, closed, closed }, 0.15f, 0.02f, true },
     /* slowBurn */ { { { "8---------------", "8---------5-----" }, { "9---------7-----", "9------6--------" }, { "9--6------8-----", "9------7--8---6-" } },
                      { "----5-------5---", "----8-------8---" }, { "5---4---5---4---", "6-4-6-4-6-4-6-4-", "7-5-7-5-7-5-7-5-" }, { stick, snare, snare }, { ride, closed, ride }, 0.15f, 0.1f, true },
+    /* neoSoul */  { { { "8---------6-----", "8------6--------" }, { "9------7--8-----", "9--6---7--8-----" }, { "9--7---7--8--6--", "9------78-8----6" } },
+                     { "----6-------6---", "----8--3-2--8--3" }, { "6---4---6---4---", "7-4-6-4-7-4-6-4-", "7-4-6-447-4-6-44" }, { stick, snare, snare }, { closed, closed, closed }, 0.3f, 0.2f, true },
+    /* drill */    { { { "9---------------", "9---------6-----" }, { "9------7--8-----", "9-----8-------7-" }, { "9--7---7--8---7-", "9-----8--8----7-" } },
+                     { "--------7-------", "--------9-------" }, { "6--5--6-6--5--6-", "8--6--7-8--6--7-", "8-57--858--7-585" }, { stick, clap, clap }, { closed, closed, closed }, 0, 0, false, false, 0, "------------9---" },
+    /* jersey */   { { { "8---8---8-------", "8---8---8--8--8-" }, { "9---9---9--9--9-", "9---9---9--9--9-" }, { "9---9---9--9--9-", "9---9---9--9--9-" } },
+                     { "----------------", "----7-------7---" }, { "--5---5---5---5-", "--6---6---6---6-", "4-7-4-7-4-7-4-7-" }, { stick, clap, clap }, { closed, closed, open }, 0, 0, false, true, 0, nullptr, stick, "---6--6----6--6-" },
+    /* garage */   { { { "9---------------", "9---------7-----" }, { "9---------8-----", "9--7------8-----" }, { "9---------8--7--", "9--7---7--8-----" } },
+                     { "----6-------6---", "----9-------9---" }, { "--5---5---5---5-", "--7--57---7--57-", "4-o-45o-4-o-45o5" }, { stick, clap, snare }, { closed, closed, closed }, 0.5f, 0, false, false, 0, nullptr, stick, "-------5-----4--" },
+    /* dnb */      { { { "9---------------", "9---------7-----" }, { "9---------8-----", "9-8-------8-----" }, { "9---------8-----", "9-8-------8---6-" } },
+                     { "----6-------6---", "----9--3-3--9--3" }, { "6---4---6---4---", "8-6-8-6-8-6-8-6-", "8-6-8-6-8-6-8-6-" }, { stick, snare, snare }, { closed, closed, ride }, 0.04f, 0, false },
+    /* techno */   { { { "9---9---9---9---", "9---9---9---9---" }, { "9---9---9---9---", "9---9---9---9---" }, { "9---9---9---9---", "9---9---9---9--6" } },
+                     { "----------------", "----6-------6---" }, { "--5---5---5---5-", "--o---o---o---o-", "45o545o545o545o5" }, { clap, clap, clap }, { closed, closed, closed }, 0, 0, false, true, 0, nullptr, lowTom, "---4--4----4--4-" },
+    /* disco */    { { { "8---8---8---8---", "8---8---8---8---" }, { "9---9---9---9---", "9---9---9---9---" }, { "9---9---9---9---", "9---9---9---9-7-" } },
+                     { "----6-------6---", "----8-------8---" }, { "6-5-6-5-6-5-6-5-", "7-o-7-o-7-o-7-o-", "75o575o575o575o5" }, { stick, snare, snare }, { closed, closed, closed }, 0, 0, true, true, 0, nullptr, tambourine, "4-6-4-6-4-6-4-6-" },
+    /* synthwave */{ { { "9---------------", "9-------9-------" }, { "9-------9-------", "9-------9-9-----" }, { "9---9---9---9---", "9-----9-9-------" } },
+                     { "------------7---", "----9-------9---" }, { "6---5---6---5---", "7-6-7-6-7-6-7-6-", "8565856585658565" }, { snare, snare, snare }, { closed, closed, closed }, 0, 0, false, true },
+    /* reggaeton */{ { { "8-------8-------", "8---7---8---7---" }, { "9---8---9---8---", "9---8---9---8---" }, { "9---9---9---9---", "9---9---9---9-6-" } },
+                     { "---6--6----6--6-", "---8--8----8--8-" }, { "5---4---5---4---", "6-5-6-5-6-5-6-5-", "7-576-577-576-57" }, { stick, snare, snare }, { closed, closed, closed }, 0, 0, false, true },
+    /* afrobeats */{ { { "8-------7-------", "8-----6-8-------" }, { "9-----7-9-------", "9-----7---8-----" }, { "9--7--7-9-----7-", "9-----7-9--7--7-" } },
+                     { "------6-----6---", "---7--7---7-7---" }, { "--4---4---4---4-", "--6---6---6---6-", "6-7-6-7-6-7-6-7-" }, { stick, stick, snare }, { closed, closed, closed }, 0.2f, 0, true, true, 0, nullptr, shaker, "6456645664566456" },
+    /* reggae */   { { { "--------8-------", "--------8-------" }, { "--------9-------", "--------9-------" }, { "9---9---9---9---", "9-------9-------" } },
+                     { "--------6-------", "--------8-------" }, { "6-4-6-4-6-4-6-4-", "7-4-7-5-7-4-7-5-", "7-5-7-6-7-5-7-o-" }, { stick, stick, snare }, { closed, closed, closed }, 0.1f, 0.05f, true, true, 0.45f },
+    /* punk */     { { { "9-------9-------", "9-------9-8-----" }, { "9-9---9-9-9---9-", "9-----9-9-8-----" }, { "9-9---9-9-9---9-", "9-9-9-9-9-9-9-9-" } },
+                     { "----8-------8---", "----9-------9---" }, { "8-6-8-6-8-6-8-6-", "9-7-9-7-9-7-9-7-", "9---9---9---9---" }, { snare, snare, snare }, { closed, open, crash }, 0, 0, true },
+    /* metal */    { { { "9-------9-------", "9-----9-9-----9-" }, { "9--99--99--9--9-", "9-9-9-9-9-9-9-9-" }, { "9888988898889888", "99-999-999-999-9" } },
+                     { "--------8-------", "----9-------9---" }, { "7---6---7---6---", "8-6-8-6-8-6-8-6-", "9---8---9---8---" }, { snare, snare, snare }, { ride, closed, crash }, 0, 0, true, true },
+    /* psych */    { { { "8---------7-----", "8-----6---------" }, { "9-----7-9-------", "9--7----9-7-----" }, { "9-7---7-9--7--7-", "9--7--7-9-7---7-" } },
+                     { "----6-------6---", "----8--3-3--8---" }, { "6-4-5-4-6-4-5-4-", "8-5-7-5-8-5-7-5-", "8-6-8-6-8-6-8-6-" }, { stick, snare, snare }, { ride, ride, ride }, 0.12f, 0.06f, true, false, 0, nullptr, tambourine, "--6---6---6---6-" },
+    /* bossa */    { { { "7--57--57--57--5", "7------57------5" }, { "8--68--68--68--6", "8------68------6" }, { "8--78--78--78--7", "8--68--78--68--7" } },
+                     { "6-----5-----5---", "7--6--6---6--6--" }, { "4-3-4-3-4-3-4-3-", "6-4-6-4-6-4-6-4-", "6455645564556455" }, { stick, stick, stick }, { closed, closed, ride }, 0, 0, true, true },
+    /* swing */    { { { "4---3---4---3---", "4---3---4---3---" }, { "5---4---5---4-6-", "5---4---5-6-4---" }, { "7---5-6-7---5---", "7-----6-6---5-7-" } },
+                     { "----------------", "------3-------4-" }, { "7---6---7---6-4-", "8---7-5-8---7-5-", "9---8-7-9---8-7-" }, { snare, snare, snare }, { ride, ride, ride }, 0, 0, true, true, 1 },
 };
 
 // The same idea for bars that are not four beats long.
@@ -151,7 +217,8 @@ class Racket : public Player
 public:
     Racket() : Player (makeInfo(), firstShared), shelf (racket_sounds::getNamedResource, { "studio", "bigroom", "jazz", "brushes", "dusty", "eight", "nine", "trap", "iron" }) {}
     std::unique_ptr<Canvas> createCanvas() override;
-    int midiNote (const Hit& h, const Moment&) const override { return h.what; }
+    int midiNote (const Hit& h, const Moment&) const override { return sentAs (h.what); }
+    int sentAs (int what) const { const int k = pieceFor (what); return k < 0 ? what : (int) val (firstShared + 4 + k); }
     int midiChannel() const override { return 10; }
 
     void plan (const Moment& m, std::vector<Hit>& out) const override
@@ -169,8 +236,9 @@ public:
         const int phrase = ((m.inSection % 8) + 8) % 8;
         const float scale = 0.5f + 0.5f * e;
 
-        struct Cell { float kick = 0, back = 0, top = 0; } cell[kSlots];
-        auto digit = [] (char c) { return c == '-' ? 0.0f : (float) (c - '0') / 9.0f; };
+        struct Cell { float kick = 0, back = 0, top = 0; bool open = false; } cell[kSlots];
+        auto digit = [] (char c) { return c == '-' ? 0.0f : c == 'o' ? 0.82f : (float) (c - '0') / 9.0f; };
+        const char* const backs = tier == 0 ? g.snare[0] : g.other != nullptr && phrase % 2 == 1 ? g.other : g.snare[1];
         const int which = kept (1) < 0.5f ? 0 : 1;
         for (int s = 0; s < slots; ++s)
         {
@@ -178,9 +246,10 @@ public:
             if (four)
             {
                 cell[s].kick = digit (g.kick[tier][which][k]);
-                cell[s].back = digit (g.snare[tier == 0 ? 0 : 1][k]);
+                cell[s].back = digit (backs[k]);
                 if (slowTrap) cell[s].back = k == 4 || k == 12 ? 1.0f : 0.0f;
                 cell[s].top = digit (g.hat[tier][k]);
+                cell[s].open = g.hat[tier][k] == 'o';
             }
             else if (m.beat == 6)
             {
@@ -206,7 +275,7 @@ public:
             strong += m.music.hit[s] > 0.55f;
             weak += m.music.hit[s] > 0.2f && m.music.hit[s] <= 0.55f;
         }
-        if (tier > 0 && follow > 0 && m.style != house)
+        if (tier > 0 && follow > 0 && ! g.own)
         {
             for (int s = 1; s < slots; ++s)
                 if (cell[s].kick > 0 && push[s] < 0.12f && kept (40 + s) < 0.75f * follow * (s == slots / 2 ? 0.4f : 1.0f)) cell[s].kick = 0;
@@ -260,7 +329,7 @@ public:
         const size_t first = out.size();
         auto add = [&] (float at, int what, float v, float length = 0.5f) { if (v > 0.02f && out.size() < 900) out.push_back ({ at, length, what, std::min (1.0f, v), 0, 0 }); };
         const int back = slowTrap || tier > 0 ? g.back[tier == 0 ? 1 : tier] : g.back[0];
-        const int rolls = (int) std::lround (hot * (m.style == trap ? 2.6f : 1.3f) * (0.5f + dense));
+        const int rolls = (int) std::lround (hot * (m.style == trap || m.style == drill ? 2.6f : m.style == swingTime || m.style == bossa ? 0.0f : 1.3f) * (0.5f + dense));
         int rollAt[3] { -1, -1, -1 };
         for (int k = 0; k < std::min (3, rolls); ++k)
             if ((k == 0 ? kept (200 + phrase % 4) : once (200 + k)) < 0.45f + 0.5f * hot) rollAt[k] = 2 * (int) (kept (210 + k + 5 * (phrase % 4)) * (float) slots * 0.499f);
@@ -273,7 +342,8 @@ public:
             if (c.back > 0.5f && tier == 2 && hot > 0.3f && g.hands == false) add ((float) s, snare, 0.6f * scale);
             float top = c.top * scale * (m.style == house ? 0.95f : 0.85f);
             int cymbal = g.top[tier];
-            if (m.style == house) cymbal = s % 4 == 2 ? (tier == 0 ? closed : open) : closed;
+            if (c.open) cymbal = open;
+            else if (m.style == house) cymbal = s % 4 == 2 ? (tier == 0 ? closed : open) : closed;
             else if (cymbal == closed && top > 0 && s == slots - 2 && (tier == 2 || kept (220) < hot) && phrase % 2 == 1) cymbal = open;
             else if (cymbal == closed && top > 0 && s % 4 == 2 && kept (230 + s) < 0.30f * hot) cymbal = open;
             const bool rolled = s == rollAt[0] || s == rollAt[1] || s == rollAt[2];
@@ -287,16 +357,17 @@ public:
             }
             else
                 add ((float) s, cymbal, top, cymbal == open ? 1.5f : 0.5f);
+            if (g.extraPart != nullptr && four && tier > 0 && dense > 0.25f) add ((float) s, g.extra, digit (g.extraPart[s % 16]) * scale * 0.8f);
             // Ghost notes keep the hands moving between the real ones.
             if (g.hands && tier > 0 && c.back == 0 && c.kick == 0 && s % 4 != 0 && kept (260 + s + (answer ? 40 : 0)) < 0.55f * hot * (0.4f + dense) * (s % 2 == 1 ? 1.0f : 0.5f)) add ((float) s, snare, (0.2f + 0.14f * once (270 + s)) * scale, 0.3f);
-            if (tier == 2 && dense > 0.5f && ! g.hands && s % 2 == 0) add ((float) s, shaker, (s % 4 == 2 ? 0.5f : 0.3f) * scale, 0.3f);
+            if (tier == 2 && dense > 0.5f && ! g.hands && g.extraPart == nullptr && s % 2 == 0) add ((float) s, shaker, (s % 4 == 2 ? 0.5f : 0.3f) * scale, 0.3f);
             if (tier == 2 && g.hands && (m.style == pop || m.style == funk || m.style == rock) && kept (280) < 0.25f + 0.5f * dense && s % 4 == 2) add ((float) s, tambourine, 0.5f * scale, 0.5f);   // big choruses like a tambourine
         }
         if (g.top[tier] == ride && tier > 0 && dense > 0.3f)   // the foot keeps the hat going under the ride
             for (int s = m.beat; s < slots; s += 2 * m.beat) add ((float) s, pedal, 0.45f * scale);
 
         // When the band plays stabs, play them too.
-        if (follow > 0.35f && tier > 0 && strong >= 2 && strong <= 4 && weak <= 2 && g.hands)
+        if (follow > 0.35f && ! g.own && tier > 0 && strong >= 2 && strong <= 4 && weak <= 2 && g.hands)
             for (int s = 0; s < slots; ++s)
                 if (m.music.hit[s] > 0.55f && cell[s].back < 0.5f)
                 {
@@ -351,7 +422,8 @@ public:
             auto& h = out[i];
             const uint32_t who = here + (uint32_t) i * 40503u + 77u;
             const float slot = std::floor (h.at), part16 = h.at - slot;
-            if ((int) slot % 2 == 1) h.at = slot + swung + part16 * (1 - swung);
+            if (g.shuffle > 0) h.at = shuffled (h.at, std::min (1.0f, g.shuffle + val (swing)), m.beat);
+            else if ((int) slot % 2 == 1) h.at = slot + swung + part16 * (1 - swung);
             else if (part16 > 0) h.at = slot + part16 * (1 + swung);
             const bool hat = h.what == closed || h.what == open || h.what == ride || h.what == shaker;
             h.at += human * human * (hat ? 0.16f : 0.22f) * (hash01 (who) + hash01 (who + 1) - 1.0f);
@@ -376,7 +448,7 @@ private:
         clear (from, end, false);
         const float loud = scale * (tier == 0 ? 0.75f : 1.0f);
         const int kind = (int) (once (320) * 3.99f);
-        if (m.style == postRock || m.style == slowBurn)
+        if (m.style == postRock || m.style == slowBurn || (m.style == psychedelic && kind < 2))
         {
             // A swell on the low drums.
             const float step = dense > 0.5f ? 1.0f : 2.0f;
@@ -438,6 +510,8 @@ private:
         rng.s = 0x9e3779b9u;
     }
 
+    bool keepAwake() const override { return Player::keepAwake() || audition.load (std::memory_order_relaxed) >= 0; }
+
     void render (float* l, float* r, int n) override
     {
         std::fill_n (l, n, 0.0f);
@@ -449,6 +523,7 @@ private:
                 if (o.left < n) { send (juce::MidiMessage::noteOff (10, o.note), (int) o.left); o.left = -1; }
                 else o.left -= n;
             }
+        if (const int k = audition.exchange (-1); k >= 0) { Hit h; h.what = pieces[k].note; h.velocity = 0.8f; play (h, 0, {}, 0.12 * sr); }
         const int k = (int) val (kit);
         const auto* pack = k == notesOnly ? nullptr : shelf.get (k, isNonRealtime());
         std::stable_sort (queue, queue + pending, [] (auto& a, auto& b) { return a.offset < b.offset; });
@@ -482,9 +557,10 @@ private:
 
     void play (const Hit& h, int offset, const Moment&, double samplesPerSixteenth) override
     {
-        for (auto& o : offs) if (o.left >= 0 && o.note == h.what) { send (juce::MidiMessage::noteOff (10, o.note), offset); o.left = -1; }
-        send (juce::MidiMessage::noteOn (10, h.what, h.velocity), offset);
-        for (auto& o : offs) if (o.left < 0) { o = { offset + (int64_t) std::max (64.0, h.length * samplesPerSixteenth * 0.9), h.what }; break; }
+        const int note = sentAs (h.what);
+        for (auto& o : offs) if (o.left >= 0 && o.note == note) { send (juce::MidiMessage::noteOff (10, o.note), offset); o.left = -1; }
+        send (juce::MidiMessage::noteOn (10, note, h.velocity), offset);
+        for (auto& o : offs) if (o.left < 0) { o = { offset + (int64_t) std::max (64.0, h.length * samplesPerSixteenth * 0.9), note }; break; }
         if (pending < 32) queue[pending++] = { h.what, h.velocity, offset };
         lit[h.what & 127].store (h.velocity, std::memory_order_relaxed);
     }
@@ -493,8 +569,12 @@ private:
     void noteEvent (const juce::MidiMessage& m, int offset) override
     {
         if (! m.isNoteOnOrOff()) return;
-        const int note = nearestDrum (m.getNoteNumber());
-        send (m.isNoteOn() ? juce::MidiMessage::noteOn (10, note, m.getFloatVelocity()) : juce::MidiMessage::noteOff (10, note), offset);
+        if (const int k = learning.load(); k >= 0 && m.isNoteOn()) { learned = m.getNoteNumber(); learning = -1; audition = k; return; }
+        // Your own notes first, so a part dragged into the project plays the right drums here too.
+        int note = -1;
+        for (int k = 0; k < kPieces && note < 0; ++k) if ((int) val (firstShared + 4 + k) == m.getNoteNumber()) note = pieces[k].note;
+        if (note < 0) note = nearestDrum (m.getNoteNumber());
+        send (m.isNoteOn() ? juce::MidiMessage::noteOn (10, sentAs (note), m.getFloatVelocity()) : juce::MidiMessage::noteOff (10, sentAs (note)), offset);
         if (! m.isNoteOn()) return;
         if (pending < 32) queue[pending++] = { note, m.getFloatVelocity(), offset };
         lit[note & 127].store (m.getFloatVelocity(), std::memory_order_relaxed);
@@ -539,6 +619,116 @@ private:
 
 public:
     std::atomic<float> lit[128] {};   // for the picture
+    std::atomic<int> learning { -1 }, learned { -1 };   // a piece waiting for a note from your keys, and the note it got
+    std::atomic<int> audition { -1 };                   // a piece to play once, so you hear what its note does
+};
+
+//==============================================================================
+// Which note each drum in a row sends. Type it, step it, or press Learn and hit a pad.
+class NotePrompt : public juce::Component
+{
+public:
+    NotePrompt (Racket& r, int whichLane, std::function<void()> close) : racket (r), lane (whichLane)
+    {
+        for (int k = 0; k < kPieces; ++k)
+            if (pieces[k].lane == lane)
+            {
+                rows.push_back (std::make_unique<Row>());
+                auto& row = *rows.back();
+                row.piece = k;
+                row.number.setEditable (true);
+                row.number.setFont (sans (15.0f));
+                row.number.setJustificationType (juce::Justification::centred);
+                row.number.setColour (juce::Label::textColourId, r.info.theme.ink);
+                row.number.setColour (juce::Label::textWhenEditingColourId, r.info.theme.ink);
+                row.number.setColour (juce::TextEditor::highlightedTextColourId, r.info.theme.ground);
+                row.number.setColour (juce::TextEditor::highlightColourId, r.info.theme.ink);
+                row.number.onEditorShow = [&row] { if (auto* e = row.number.getCurrentTextEditor()) { e->setInputRestrictions (3, "0123456789"); e->setText (row.number.getText().upToFirstOccurrenceOf (" ", false, false)); e->selectAll(); } };
+                row.number.onEditorHide = [this, &row] { if (const auto t = row.number.getText().trim(); t.isNotEmpty()) change (row.piece, t.getIntValue()); };
+                row.number.setTitle (juce::String (pieces[k].name) + " note");
+                row.down.setButtonText ("-");
+                row.up.setButtonText ("+");
+                row.learn.setButtonText ("Learn");
+                row.down.onClick = [this, &row] { change (row.piece, noteOf (row.piece) - 1); };
+                row.up.onClick = [this, &row] { change (row.piece, noteOf (row.piece) + 1); };
+                row.learn.onClick = [this, &row] { racket.learning = racket.learning.load() == row.piece ? -1 : row.piece; learner = row.piece; };
+                for (auto* c : std::initializer_list<juce::Component*> { &row.number, &row.down, &row.up, &row.learn }) addAndMakeVisible (*c);
+                row.number.getProperties().set ("hint", "Click to type a note number, 0 to 127.");
+                row.learn.getProperties().set ("hint", "Then play a key or a pad, and this drum takes that note.");
+            }
+        reset.setButtonText ("Standard");
+        reset.getProperties().set ("hint", "Back to the General MIDI notes most drum instruments use.");
+        reset.onClick = [this] { for (auto& row : rows) set (row->piece, pieces[row->piece].note); };
+        done.setButtonText ("Done");
+        done.onClick = std::move (close);
+        addAndMakeVisible (reset);
+        addAndMakeVisible (done);
+        setSize (322, 44 + 32 * (int) rows.size() + 44);
+        refresh();
+    }
+    ~NotePrompt() override { racket.learning = -1; }
+
+    void refresh()
+    {
+        if (const int got = racket.learned.exchange (-1); got >= 0 && learner >= 0) set (learner, got);
+        const int waiting = racket.learning.load();
+        for (auto& row : rows)
+        {
+            const int note = noteOf (row->piece);
+            if (! row->number.isBeingEdited()) row->number.setText (juce::String (note) + "  " + noteName (note), juce::dontSendNotification);
+            row->learn.setButtonText (waiting == row->piece ? "Hit a pad" : "Learn");
+            row->learn.setToggleState (waiting == row->piece, juce::dontSendNotification);
+        }
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (14, 0).withTrimmedTop (42);
+        for (auto& row : rows)
+        {
+            auto line = area.removeFromTop (32).withTrimmedBottom (6);
+            line.removeFromLeft (90);
+            row->down.setBounds (line.removeFromLeft (26));   line.removeFromLeft (4);
+            row->number.setBounds (line.removeFromLeft (60)); line.removeFromLeft (4);
+            row->up.setBounds (line.removeFromLeft (26));     line.removeFromLeft (8);
+            row->learn.setBounds (line);
+        }
+        auto foot = getLocalBounds().reduced (14, 0).removeFromBottom (40).withTrimmedBottom (14);
+        done.setBounds (foot.removeFromRight (76));
+        reset.setBounds (foot.removeFromLeft (86));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& t = racket.info.theme;
+        const auto area = getLocalBounds().toFloat().reduced (0.75f);
+        g.setColour (t.ground.interpolatedWith (t.accent, 0.10f));
+        g.fillRoundedRectangle (area, 5);
+        g.setColour (t.ink);
+        g.drawRoundedRectangle (area, 5, 1.5f);
+        g.setFont (serif (22.0f));
+        g.drawText (juce::String (laneNames[lane]), 14, 8, 200, 28, juce::Justification::centredLeft);
+        g.setFont (sans (15.0f));
+        for (auto& row : rows)
+        {
+            g.drawText (pieces[row->piece].name, 14, row->number.getY(), 88, row->number.getHeight(), juce::Justification::centredLeft);
+            g.setColour (t.ink.withAlpha (0.12f));
+            g.fillRoundedRectangle (row->number.getBounds().toFloat(), 3);
+            g.setColour (t.ink);
+        }
+    }
+
+private:
+    struct Row { int piece = 0; juce::Label number; juce::TextButton down, up, learn; };
+    int noteOf (int piece) const { return (int) racket.val (firstShared + 4 + piece); }
+    void set (int piece, int note) { racket.setParam (noteParam (piece), (float) std::clamp (note, 0, 127)); }
+    void change (int piece, int note) { if (note == noteOf (piece)) return; set (piece, note); racket.audition = piece; }
+
+    Racket& racket;
+    const int lane;
+    int learner = -1;
+    std::vector<std::unique_ptr<Row>> rows;
+    juce::TextButton reset, done;
 };
 
 //==============================================================================
@@ -548,24 +738,26 @@ struct RacketCanvas : PlayerCanvas
 
     void paintPart (juce::Graphics& g, juce::Rectangle<float> area, const std::vector<Hit>& hits, const Moment& m, double playhead) override
     {
-        struct Lane { const char* name; std::initializer_list<int> notes; };
-        static const Lane lanes[] { { "Cymbals", { crash, ride, bell } }, { "Hats", { closed, open, pedal, shaker, tambourine } }, { "Toms", { highTom, midTom, lowTom, floorTom } }, { "Snare", { snare, clap, stick } }, { "Kick", { kick } } };
+        where = area;
         const auto& t = plugin.info.theme;
-        const float high = area.getHeight() / 5, left = area.getX() + 66, step = (area.getRight() - left) / (float) m.slots;
+        const float high = area.getHeight() / 5, left = area.getX() + 76, step = (area.getRight() - left) / (float) m.slots;
         g.setFont (sans (15.0f));
         for (int k = 0; k < 5; ++k)
         {
             const float y = area.getY() + high * (float) k;
             bool now = false;
-            for (int note : lanes[k].notes)
+            for (auto& piece : pieces)
             {
-                auto& glow = racket.lit[note];
+                if (piece.lane != k) continue;
+                auto& glow = racket.lit[piece.note];
                 const float v = glow.load();
                 now |= v > 0.15f;
                 glow.store (v * 0.7f);
             }
-            g.setColour (now && playhead >= 0 ? t.accent : t.ink);
-            g.drawText (lanes[k].name, juce::Rectangle<float> (area.getX(), y, 60, high), juce::Justification::centredLeft);
+            g.setColour (t.ink.withAlpha (k == hovered || (prompt != nullptr && k == asked) ? 0.24f : 0.10f));
+            g.fillRoundedRectangle (nameArea (k), 3);
+            g.setColour (now ? t.accent : t.ink);
+            g.drawText (laneNames[k], nameArea (k).withTrimmedLeft (7), juce::Justification::centredLeft);
             for (int s = 0; s < m.slots; ++s)
             {
                 g.setColour (t.ink.withAlpha (s % m.beat == 0 ? 0.17f : 0.08f));
@@ -573,14 +765,12 @@ struct RacketCanvas : PlayerCanvas
             }
         }
         for (auto& h : hits)
-            for (int k = 0; k < 5; ++k)
-                for (int note : lanes[k].notes)
-                    if (note == h.what)
-                    {
-                        const float size = (high - 6) * (0.35f + 0.65f * h.velocity), x = left + step * h.at + 1;
-                        g.setColour (playhead >= 0 && h.at < playhead && h.at > playhead - 1 ? t.accent : t.ink.withAlpha (0.35f + 0.65f * h.velocity));
-                        g.fillRect (std::max (left, x), area.getY() + high * (float) (k + 1) - 2 - size, std::max (3.0f, std::min (step * std::max (0.25f, h.length * 0.8f), step - 4)), size);
-                    }
+            if (const int piece = pieceFor (h.what); piece >= 0)
+            {
+                const float size = (high - 6) * (0.35f + 0.65f * h.velocity), x = left + step * h.at + 1;
+                g.setColour (playhead >= 0 && h.at < playhead && h.at > playhead - 1 ? t.accent : t.ink.withAlpha (0.35f + 0.65f * h.velocity));
+                g.fillRect (std::max (left, x), area.getY() + high * (float) (pieces[piece].lane + 1) - 2 - size, std::max (3.0f, std::min (step * std::max (0.25f, h.length * 0.8f), step - 4)), size);
+            }
         if (playhead >= 0)
         {
             g.setColour (t.accent);
@@ -588,7 +778,44 @@ struct RacketCanvas : PlayerCanvas
         }
     }
 
+    juce::Rectangle<float> nameArea (int k) const { const float high = where.getHeight() / 5; return { where.getX(), where.getY() + high * (float) k + 1, 70, high - 2 }; }
+    int nameAt (juce::Point<float> p) const { for (int k = 0; k < 5; ++k) if (nameArea (k).contains (p)) return k; return -1; }
+
+    void ask (int k)
+    {
+        const bool same = prompt != nullptr && asked == k;
+        prompt = nullptr;
+        if (k < 0 || same) return;
+        asked = k;
+        prompt = std::make_unique<NotePrompt> (racket, k, [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<RacketCanvas> (this)] { if (safe != nullptr) safe->prompt = nullptr; }); });
+        prompt->setTopLeftPosition ((int) where.getX() + 80, std::clamp ((int) nameArea (k).getCentreY() - prompt->getHeight() / 2, 8, getHeight() - prompt->getHeight() - 8));
+        addAndMakeVisible (*prompt);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int k = nameAt (e.position);
+        const bool wasOpen = prompt != nullptr;
+        ask (k);
+        if (k < 0 && ! wasOpen) PlayerCanvas::mouseDown (e);
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int now = nameAt (e.position);
+        if (now == hovered) return;
+        if (usual.isEmpty()) usual = getProperties()["hint"].toString();
+        hovered = now;
+        setMouseCursor (now >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        getProperties().set ("hint", now >= 0 ? juce::String ("Click to choose which MIDI notes these drums send.") : usual);
+    }
+    void mouseExit (const juce::MouseEvent&) override { hovered = -1; }
+    void tick() override { PlayerCanvas::tick(); if (prompt != nullptr) prompt->refresh(); }
+
     Racket& racket;
+    juce::Rectangle<float> where { 22, 50, 856, 160 };
+    std::unique_ptr<NotePrompt> prompt;
+    int asked = -1, hovered = -1;
+    juce::String usual;
 };
 
 std::unique_ptr<Canvas> Racket::createCanvas() { return std::make_unique<RacketCanvas> (*this); }

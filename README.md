@@ -41,12 +41,17 @@ They work out the key, chords, energy, style and sections from the audio.
 - Jam plays along while the project is stopped. Your first note is beat one, at the project's tempo.
 - With no song at all, Racket makes up a beat with verses and choruses in the style you pick. Prowl follows chords sent to it as notes, or stays in the key you pick.
 - Your own keys and pads play the built-in sounds too: Racket's at any time, Prowl's while the project is stopped.
-- Take gives you another version of the same part. Style and Key override the guesses.
+- Take gives you another version of the same part. Style and Key override the guesses. Listen picks among the first ten styles. The other sixteen, from Neo Soul to Swing, are there to choose by hand.
+- In Racket, click the name of a row to choose which MIDI note each drum sends and answers to. Type it, step it, or press Learn and hit a pad.
+- In Prowl, Roots sets how much it sticks to root notes, and at 100% it plays nothing else. Scale chooses where the notes in between come from, such as Dorian or Phrygian. Line asks for fifths, octaves, an arpeggio, a walking line or a pedal note.
 - Drag section and Drag whole song put the part into your project as MIDI. Forget starts over.
 - Once its part is in your project as MIDI, switch Auto off. Then it plays only the notes it is sent, and you can keep the MIDI on the same track.
 
 ## Swoon
 
+- With Keys on Hold, your keyboard plays plain chords from the key you're in. Ten marked keys, from the C at the left edge of a 49-key or 61-key keyboard, change the chord while you hold them: Major, Minor, Sus, Dim and Aug, then 6, 7, Maj7, 9 and 11. Hold several to add them up, before or after the chord. Hold: Middle moves them up an octave for smaller keyboards.
+- With Keys on Auto Chords there is nothing to hold, and Colour decides how rich the chords are. The keyboard in the window always works this way, along with the buttons above it.
+- Inversions at zero builds every chord up from the key you press. Turned up, chords turn over so your hands move less. A jump of more than a fifth always goes where you went.
 - Arps and pulses follow the project's beat, or start with your first note when it is stopped. Gate sets how long each step lasts. With Bass on, the root rings underneath instead of joining the arp.
 - Latch holds the chord after you let go, until you play the next one.
 - Drag last phrase hands over only the last thing you played, back to where your hands left the keys for about two seconds. Drag everything goes back to the last time you stopped for four bars.
